@@ -67,6 +67,8 @@ object Budget {
                 goals = goals(settingsDoc, balances),
             ),
         )
+        // An open app redraws with the new figures (a sync from the phone's nudge runs in the background).
+        Store.notifyChanged()
         return glance
     }
 
@@ -106,11 +108,12 @@ object Budget {
             db.put(
                 "transactions",
                 e.id,
-                buildMap {
+                if (e.deleted) mapOf("deleted" to true) else buildMap {
                     put("kind", e.kind)
                     put("date", e.date)
                     if (e.time.isNotEmpty()) put("time", e.time)
-                    put("month", e.date.substring(0, 7))
+                    // An edited entry keeps the month it counted in (an imported one can differ from its date's).
+                    put("month", e.month.ifEmpty { e.date.substring(0, 7) })
                     put("amount", e.amount)
                     put("description", e.description)
                     if (e.notSpending) put("notSpending", true)
@@ -301,7 +304,7 @@ object Budget {
         val kind = str("kind")
         val catSub = (if (t["notSpending"] == true) tr("Not counted · ", "لا يُحسب · ") else "") + if (note.isNotEmpty()) "$category · " else ""
         val time = str("time")
-        return when (kind) {
+        val shown = when (kind) {
             "expense" -> Txn(date, amount, note.ifEmpty { category }, catSub + account, categoryIcon(category), "−", kind, category, account, time)
             "income" -> Txn(date, amount, note.ifEmpty { category }, "${catSub}into $account", categoryIcon(category), "+", kind, category, account, time)
             "transfer" -> Txn(date, amount, "$account → ${str("toAccount")}", note.ifEmpty { tr("Transfer", "تحويل") }, "⇄", "", time = time)
@@ -309,10 +312,83 @@ object Budget {
             "borrow" -> Txn(date, amount, note.ifEmpty { tr("Borrowed · ", "اقتراض · ") + debt }, if (account.isNotEmpty()) tr("into ", "إلى ") + account else tr("Debt", "دين"), categoryIcon(debt.ifEmpty { "debt" }), "", time = time)
             else -> Txn(date, kotlin.math.abs(amount), note.ifEmpty { tr("Balance update", "تعديل رصيد") }, debt.ifEmpty { account }, categoryIcon(debt.ifEmpty { account }), if (amount >= 0) "+" else "−", time = time)
         }
+        // Balance updates are changed from the phone's Accounts, not as an entry.
+        return if (kind in EDITABLE) shown.copy(id = str("__id")) else shown
     }
 
+    /** Kinds of entry the watch can change or delete, like the phone's Transactions tab. */
+    val EDITABLE = setOf("expense", "income", "transfer", "repay", "borrow")
+
+    /**
+     * The entry behind [id] as this watch has it: one still waiting to send, else the synced
+     * copy. Null when it's gone (deleted here or on the phone).
+     */
+    fun entryFor(context: Context, id: String): Entry? {
+        Store.queue(context).lastOrNull { it.id == id }?.let { return it.takeIf { e -> !e.deleted } }
+        val t = Ledger.rows(context).firstOrNull { it["__id"] == id } ?: return null
+        fun str(key: String) = t[key] as? String ?: ""
+        val kind = str("kind").takeIf { it in EDITABLE } ?: return null
+        return Entry(
+            id = id,
+            kind = kind,
+            amount = (t["amount"] as? Double) ?: 0.0,
+            category = str("category"),
+            account = str("account"),
+            date = str("date"),
+            debt = str("debt"),
+            time = str("time"),
+            toAccount = str("toAccount"),
+            description = str("description"),
+            notSpending = t["notSpending"] == true,
+            month = str("month"),
+        )
+    }
+
+    /** The fee saved next to an entry (its own expense, id {id}-fee), if it has one. */
+    fun feeOf(context: Context, id: String): Entry? = entryFor(context, "$id-fee")
+
+    /**
+     * Saves a changed entry over the old one, as the phone's edit form does. Its fee keeps its
+     * amount and follows the entry's account (feeFollowing in src/data/fees.ts). Returns false
+     * when it's waiting for a connection.
+     */
+    suspend fun edit(context: Context, entry: Entry, fee: Entry?): Boolean {
+        val moved = fee?.takeIf { entry.account.isNotEmpty() && it.account != entry.account }?.copy(account = entry.account)
+        return write(context, listOfNotNull(entry, moved))
+    }
+
+    /** Deletes an entry and its fee, leaving the marker the phone leaves so every device drops it. */
+    suspend fun delete(context: Context, entry: Entry, fee: Entry?): Boolean =
+        write(context, listOfNotNull(entry, fee).map { it.copy(deleted = true) })
+
+    private suspend fun write(context: Context, entries: List<Entry>): Boolean {
+        sending.withLock { Store.saveQueue(context, Store.queue(context) + entries) }
+        // Show the change in the list straight away; the figures follow with the sync below.
+        Store.detail(context)?.let { d ->
+            val byId = entries.associateBy { it.id }
+            val recent = d.recent.mapNotNull { t ->
+                val e = byId[t.id] ?: return@mapNotNull t
+                if (e.deleted) null else txn(e)
+            }
+            Store.saveDetail(context, d.copy(recent = recent))
+            Store.notifyChanged()
+        }
+        val sent = runCatching { flush(context) }.getOrDefault(false)
+        if (sent) runCatching { refresh(context) } else SyncWorker.schedule(context)
+        Surfaces.update(context)
+        return sent
+    }
+
+    private fun txn(e: Entry) = txn(
+        mapOf(
+            "__id" to e.id, "kind" to e.kind, "date" to e.date, "amount" to e.amount, "category" to e.category,
+            "account" to e.account, "toAccount" to e.toAccount, "debt" to e.debt, "time" to e.time,
+            "description" to e.description, "notSpending" to e.notSpending,
+        ),
+    )
+
     private operator fun Detail.plus(e: Entry): Detail {
-        val txn = txn(mapOf("kind" to e.kind, "date" to e.date, "amount" to e.amount, "category" to e.category, "account" to e.account, "toAccount" to e.toAccount, "debt" to e.debt, "time" to e.time, "description" to e.description, "notSpending" to e.notSpending))
+        val txn = txn(e)
         val sign = if (e.kind == "income" || e.kind == "borrow") 1 else -1
         val balances = balances.map {
             when (it.name) {
@@ -337,7 +413,7 @@ object Budget {
 
     /** Adds entries that Firestore doesn't have yet. */
     private operator fun Glance.plus(entries: List<Entry>) =
-        copy(spent = spent + entries.filter { it.kind == "expense" && !it.notSpending && it.date.startsWith(month) }.sumOf { it.amount })
+        copy(spent = spent + entries.filter { it.kind == "expense" && !it.notSpending && !it.deleted && it.date.startsWith(month) }.sumOf { it.amount })
 }
 
 /** Redraws the tile and complication. */
@@ -387,6 +463,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun scheduleSoon(context: Context) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online).build()
             WorkManager.getInstance(context).enqueueUniqueWork("pull", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        }
+
+        /**
+         * A second look two minutes after the phone's nudge, for a change that reached Firestore
+         * after the first sync had read (it would otherwise wait for the hourly sync).
+         */
+        fun scheduleFollowUp(context: Context) {
+            val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online).setInitialDelay(2, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("pull-later", ExistingWorkPolicy.REPLACE, request)
         }
 
         /** Every hour while the watch has a connection; a sync where nothing changed costs about three reads. */

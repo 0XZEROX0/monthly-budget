@@ -56,7 +56,11 @@ class LinkListenerService : WearableListenerService() {
                         sync = true
                     }
                 }
-                CHANGED_PATH -> if (event.type == DataEvent.TYPE_CHANGED) sync = true
+                CHANGED_PATH -> if (event.type == DataEvent.TYPE_CHANGED) {
+                    sync = true
+                    // And once more a little later, for a write that reached Firestore after the nudge.
+                    SyncWorker.scheduleFollowUp(this)
+                }
                 SMS_PATH -> Sms.save(this, if (event.type == DataEvent.TYPE_DELETED) null else DataMapItem.fromDataItem(event.dataItem).dataMap)
                 SMS_NEW_PATH -> Sms.saveNew(this, if (event.type == DataEvent.TYPE_DELETED) null else DataMapItem.fromDataItem(event.dataItem).dataMap.getString("items"))
             }

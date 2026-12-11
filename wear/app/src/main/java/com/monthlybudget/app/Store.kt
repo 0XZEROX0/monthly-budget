@@ -1,6 +1,9 @@
 package com.monthlybudget.app
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,6 +78,8 @@ data class Txn(
     val account: String = "",
     /** HH:MM when the phone or watch recorded it; older entries have none. */
     val time: String = "",
+    /** The Firestore document id, to open the entry for editing. Empty for one that can't be edited. */
+    val id: String = "",
 )
 
 /** A bill in its reminder days and not paid yet; dueBy is its last reminder day. */
@@ -133,11 +138,27 @@ data class Entry(
     val description: String = "",
     /** "Don't count as expense/income": still moves the account, left out of totals. */
     val notSpending: Boolean = false,
+    /** The month it counts in, when it isn't the date's (an imported entry); empty means the date's. */
+    val month: String = "",
+    /** A delete: saved as the `deleted` marker the phone leaves (src/data/firestoreBackend.ts). */
+    val deleted: Boolean = false,
 )
 
 /** Everything the watch keeps on itself. */
 object Store {
     private fun prefs(context: Context) = context.getSharedPreferences("budget", Context.MODE_PRIVATE)
+
+    private val changed = MutableStateFlow(0L)
+
+    /**
+     * Ticks whenever the saved figures or the bank SMS list change in the background (a sync
+     * after the phone's nudge, the hourly sync, a new SMS), so an open app redraws with them.
+     */
+    val changes: StateFlow<Long> = changed.asStateFlow()
+
+    fun notifyChanged() {
+        changed.value = changed.value + 1
+    }
 
     fun link(context: Context): Link? {
         val p = prefs(context)
@@ -175,6 +196,7 @@ object Store {
             }
         }.apply()
         Auth.forget()
+        notifyChanged()
     }
 
     /**
@@ -221,6 +243,7 @@ object Store {
                         it.optString("category"),
                         it.optString("account"),
                         it.optString("time"),
+                        it.optString("id"),
                     )
                 }
         }
@@ -265,7 +288,8 @@ object Store {
                     .put("kind", t.kind)
                     .put("category", t.category)
                     .put("account", t.account)
-                    .put("time", t.time),
+                    .put("time", t.time)
+                    .put("id", t.id),
             )
         }
         val balances = JSONArray()
@@ -353,7 +377,7 @@ object Store {
         val a = prefs(context).getString("queue", null)?.let(::JSONArray) ?: return emptyList()
         return (0 until a.length()).map {
             val o = a.getJSONObject(it)
-            Entry(o.getString("id"), o.getString("kind"), o.getDouble("amount"), o.getString("category"), o.getString("account"), o.getString("date"), o.optString("debt"), o.optString("time"), o.optString("toAccount"), o.optString("description"), o.optBoolean("notSpending"))
+            Entry(o.getString("id"), o.getString("kind"), o.getDouble("amount"), o.getString("category"), o.getString("account"), o.getString("date"), o.optString("debt"), o.optString("time"), o.optString("toAccount"), o.optString("description"), o.optBoolean("notSpending"), o.optString("month"), o.optBoolean("deleted"))
         }
     }
 
@@ -372,7 +396,9 @@ object Store {
                     .put("time", e.time)
                     .put("toAccount", e.toAccount)
                     .put("description", e.description)
-                    .put("notSpending", e.notSpending),
+                    .put("notSpending", e.notSpending)
+                    .put("month", e.month)
+                    .put("deleted", e.deleted),
             )
         }
         prefs(context).edit().putString("queue", a.toString()).apply()

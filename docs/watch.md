@@ -7,6 +7,7 @@ A Wear OS companion for the budget, made for the Galaxy Watch 8 (it runs on any 
 - **Glance**: left to spend this month with a ring for how much of the plan is used, the same figure as the phone's Summary.
 - **This month**: scroll down for income, spent, the categories you've spent most in (against their budgets) and your latest entries.
 - **Favorites**: hold a recent entry to pin it; tap a favorite to save it again. 
+- **Change an entry**: on Transactions, tap an entry to change its amount, category, account or whether it counts, or to delete it, like the phone's edit form. A fee saved with it follows its account and is deleted with it. The date, time and note stay as they are.
 - **Due**: bills from the phone's Bills in their reminder days (instalments on days 1–5, cards on their day) until paid; tap one to pay it.
 - **Goals**: savings goals with progress and how much a month is still needed by the deadline.
 - **Daily allowance**: "≈ X a day" for the rest of the month (or "No daily allowance" once the month is over budget), and a warning after saving when a category or the month goes over budget.
@@ -23,6 +24,7 @@ The phone app hands its sign-in to the watch over the Wear OS Data Layer (Blueto
 - entries from the watch land straight in the budget, even when the phone app is closed;
 - it works whenever the watch is online (through the phone's Bluetooth, Wi-Fi or LTE);
 - with no connection, entries wait on the watch and send automatically when it's back online.
+- an entry added or changed on the phone reaches the watch once Firestore has it: the phone nudges the watch after the save is confirmed, the watch looks again two minutes later in case the save landed late, and an open watch app redraws as soon as a sync finishes.
 
 Signing out on the phone signs the watch out too.
 
