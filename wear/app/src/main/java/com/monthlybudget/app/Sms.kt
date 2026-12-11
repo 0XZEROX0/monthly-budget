@@ -73,11 +73,13 @@ object Sms {
     /** The phone app's list, and the newest inbox message it had looked at when it sent it. */
     fun save(context: Context, map: DataMap?) {
         prefs(context).edit().putString("sms", map?.getString("items")).putLong("smsSeen", map?.getLong("seen", 0L) ?: 0L).apply()
+        Store.notifyChanged()
     }
 
     /** New messages the phone passed on as they arrived, as a JSON array of {id, address, body, date}. */
     fun saveNew(context: Context, json: String?) {
         prefs(context).edit().putString("smsNew", json).apply()
+        Store.notifyChanged()
     }
 
     /** What the watch needs from settings/main to fill in a message like the phone: accounts, cards and shops. */
@@ -129,7 +131,7 @@ object Sms {
         val entries = Ledger.rows(context).mapNotNull { r ->
             val id = r["__id"] as? String ?: return@mapNotNull null
             SmsParser.Txn4(id, r["kind"] as? String ?: "", (r["amount"] as? Double) ?: 0.0, r["date"] as? String ?: "")
-        } + Store.queue(context).map { SmsParser.Txn4(it.id, it.kind, it.amount, it.date) }
+        } + Store.queue(context).filter { !it.deleted }.map { SmsParser.Txn4(it.id, it.kind, it.amount, it.date) }
         val ids = entries.map { it.id }.toSet()
         val byId = entries.associateBy { it.id }
         // Saved under its id, or the old bare sms-{smsId} with a date close to it (savedFromSms in bankSms.ts).

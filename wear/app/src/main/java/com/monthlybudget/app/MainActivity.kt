@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +117,10 @@ private sealed interface Screen {
     /** A spoken entry, a bill payment or a bank SMS, shown before it's saved; [fee] is saved with it. */
     data class Confirm(val entry: Entry, val title: String, val fee: Entry? = null, val sms: SmsItem? = null) : Screen
     data class Done(val sent: Boolean, val entry: Entry) : Screen
+    /** Changing a saved entry, as the phone's edit form does; [original] is it before the changes, [fee] its own fee entry. */
+    data class Edit(val entry: Entry, val original: Entry, val fee: Entry?) : Screen
+    data class EditAmount(val edit: Edit) : Screen
+    data class EditCategory(val edit: Edit) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -182,6 +187,16 @@ private fun App(start: String?, onStarted: () -> Unit, finish: () -> Unit) {
             }
         }
     }
+    val saveEdit: (Screen.Edit, Boolean) -> Unit = { s, delete ->
+        if (!saving) {
+            saving = true
+            scope.launch {
+                val sent = if (delete) Budget.delete(context, s.original, s.fee) else Budget.edit(context, s.entry, s.fee)
+                saving = false
+                screen = Screen.Done(sent, if (delete) s.original.copy(deleted = true) else s.entry)
+            }
+        }
+    }
     when (val s = screen) {
         Screen.Home -> HomeScreen(
             onAdd = { quick = false; screen = Screen.Amount(it) },
@@ -191,6 +206,9 @@ private fun App(start: String?, onStarted: () -> Unit, finish: () -> Unit) {
             onPickCategory = { kind, amount -> screen = Screen.Category(kind, amount) },
             page = homePage,
             onPage = { homePage = it },
+            onEdit = { id ->
+                Budget.entryFor(context, id)?.let { e -> screen = Screen.Edit(e, e, Budget.feeOf(context, id)) }
+            },
             onPayBill = { bill ->
                 val entry = billEntry(context, bill, bill.amount)
                 screen = if (bill.amount > 0) Screen.Confirm(entry, tr("Pay ", "ادفع ") + bill.name) else Screen.Amount("expense", bill)
@@ -257,6 +275,29 @@ private fun App(start: String?, onStarted: () -> Unit, finish: () -> Unit) {
                 } else null,
             )
         }
+        is Screen.Edit -> {
+            BackHandler { home() }
+            EditScreen(
+                s,
+                onChange = { screen = s.copy(entry = it) },
+                onAmount = { screen = Screen.EditAmount(s) },
+                onCategory = { screen = Screen.EditCategory(s) },
+                onSave = { saveEdit(s, false) },
+                onDelete = { saveEdit(s, true) },
+            )
+        }
+        is Screen.EditAmount -> {
+            BackHandler { screen = s.edit }
+            AmountScreen(s.edit.entry.kind, initial = s.edit.entry.amount, onNext = { amount ->
+                screen = s.edit.copy(entry = s.edit.entry.copy(amount = amount))
+            })
+        }
+        is Screen.EditCategory -> {
+            BackHandler { screen = s.edit }
+            PickCategoryScreen(s.edit.entry.kind, s.edit.entry.category, onPick = { category ->
+                screen = s.edit.copy(entry = s.edit.entry.copy(category = category))
+            })
+        }
         is Screen.Done -> {
             val warning = remember(s) { overBudget(context, s.entry) }
             val haptics = LocalHapticFeedback.current
@@ -287,7 +328,7 @@ private fun billEntry(context: android.content.Context, bill: Bill, amount: Doub
 
 /** After saving an expense: its category, or the month, gone over budget. */
 private fun overBudget(context: android.content.Context, e: Entry): String? {
-    if (e.kind != "expense") return null
+    if (e.kind != "expense" || e.deleted) return null
     val row = Store.detail(context)?.rows?.firstOrNull { it.category == e.category }
     if (row != null && row.planned > 0 && row.actual > row.planned) return tr("${e.category} is ${whole(row.actual - row.planned)} over budget", "${e.category} تجاوزت الميزانية بـ ${whole(row.actual - row.planned)}")
     val g = Store.glance(context) ?: return null
@@ -305,6 +346,7 @@ private fun HomeScreen(
     onPayBill: (Bill) -> Unit,
     page: Int,
     onPage: (Int) -> Unit,
+    onEdit: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -327,6 +369,18 @@ private fun HomeScreen(
         status = if (f in favorites) tr("Pinned to favorites", "تم التثبيت في المفضلة") else tr("Removed from favorites", "أُزيل من المفضلة")
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // A sync in the background (the phone's nudge after an edit there, the hourly sync) or a
+    // new bank SMS: redraw with what it saved, without waiting for the app to be reopened.
+    LaunchedEffect(Unit) {
+        Store.changes.collect {
+            Store.glance(context)?.let { glance = it }
+            Store.detail(context)?.let { detail = it }
+            Store.report(context)?.let { report = it }
+            smsWaiting = Sms.pending(context).size
+            link = Store.link(context)
+            hidden = Store.hidden(context)
+        }
+    }
     LaunchedEffect(Unit) {
         // Refresh every time the app comes back on screen.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -517,12 +571,12 @@ private fun HomeScreen(
                     if (recent.isEmpty()) {
                         item { Text(tr("No entries yet this month", "لا عمليات هذا الشهر بعد"), style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.onSurfaceVariant) }
                     } else {
-                        item { Text(tr("Hold an entry to pin it", "اضغط مطولًا على عملية لتثبيتها"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant) }
+                        item { Text(tr("Tap an entry to change it, hold to pin it", "اضغط على عملية لتعديلها، ومطولًا لتثبيتها"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant, textAlign = TextAlign.Center) }
                     }
                     // Grouped by day, newest first, as on the phone's Transactions tab.
                     for ((day, list) in recent.groupBy { it.date }) {
                         item { Text(dayHeader(day), style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.primary, modifier = Modifier.padding(top = 4.dp)) }
-                        items(list) { t -> TxnLine(t, Store.settings(context).clock12, onLongClick = pinOf(t)) }
+                        items(list) { t -> TxnLine(t, Store.settings(context).clock12, onClick = t.id.takeIf { it.isNotEmpty() }?.let { id -> { onEdit(id) } }, onLongClick = pinOf(t)) }
                     }
                     item { PageDots(p) }
                 }
@@ -796,7 +850,7 @@ private fun CategoryLine(row: CategoryRow) {
 private val dayFormat get() = DateTimeFormatter.ofPattern(if (arabic) "d MMM" else "MMM d", watchLocale())
 
 @Composable
-private fun TxnLine(t: Txn, clock12: Boolean, onLongClick: (() -> Unit)? = null) {
+private fun TxnLine(t: Txn, clock12: Boolean, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null) {
     val color = when (t.sign) {
         "+" -> IncomeColor
         "−" -> ExpenseColor
@@ -807,7 +861,7 @@ private fun TxnLine(t: Txn, clock12: Boolean, onLongClick: (() -> Unit)? = null)
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colors.surface.copy(alpha = 0.5f))
-            .combinedClickable(enabled = onLongClick != null, onClick = {}, onLongClick = onLongClick)
+            .combinedClickable(enabled = onClick != null || onLongClick != null, onClick = { onClick?.invoke() }, onLongClick = onLongClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -961,8 +1015,9 @@ private fun IconBadge(icon: String, tint: Color, size: Dp = 26.dp) {
  * narrower so its keys don't fall off the round edge. ⌫ sits next to the amount; hold it to clear.
  */
 @Composable
-private fun AmountScreen(kind: String, onNext: (Double) -> Unit) {
-    var typed by remember { mutableStateOf("") }
+private fun AmountScreen(kind: String, initial: Double = 0.0, onNext: (Double) -> Unit) {
+    // An entry being changed starts on its amount: 250 or 99.5.
+    var typed by remember { mutableStateOf(if (initial > 0) String.format(Locale.US, "%.2f", initial).trimEnd('0').trimEnd('.') else "") }
     val haptics = LocalHapticFeedback.current
     val color = kindColor(kind)
     val amount = typed.toDoubleOrNull() ?: 0.0
@@ -1284,7 +1339,9 @@ private fun DebtScreen(amount: Double, onSave: (Entry, Entry?) -> Unit) {
 @Composable
 private fun SmsListScreen(onOpen: (SmsItem) -> Unit, onEmpty: () -> Unit) {
     val context = LocalContext.current
-    val items = remember { Sms.pending(context) }
+    // Follows the list as it changes: a message added or skipped on the phone drops off here too.
+    val changes by Store.changes.collectAsState()
+    val items = remember(changes) { Sms.pending(context) }
     LaunchedEffect(items) { if (items.isEmpty()) onEmpty() }
     val listState = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = listState) }) {
@@ -1366,8 +1423,167 @@ private fun DoneScreen(sent: Boolean, entry: Entry, warning: String?) {
         IconBadge(entryIcon(entry), color, 52.dp)
         Text(kindSign(entry.kind) + exact(entry.amount), style = MaterialTheme.typography.title2, color = color)
         Text(entryLine(entry), style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.onSurfaceVariant)
-        Text(if (sent) "✓ Saved" else "✓ Saved · syncs when online", style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
+        Text(
+            when {
+                entry.deleted && sent -> tr("✓ Deleted", "✓ تم الحذف")
+                entry.deleted -> tr("✓ Deleted · syncs when online", "✓ تم الحذف · يُزامَن عند الاتصال")
+                sent -> "✓ Saved"
+                else -> "✓ Saved · syncs when online"
+            },
+            style = MaterialTheme.typography.caption2,
+            textAlign = TextAlign.Center,
+        )
         warning?.let { Text("⚠ $it", style = MaterialTheme.typography.caption2, color = ExpenseColor, textAlign = TextAlign.Center) }
+    }
+}
+
+/**
+ * A saved entry to change, like the phone's edit form: its amount, category, account and
+ * whether it counts, or delete it. The date, time and note stay as they are.
+ */
+@Composable
+private fun EditScreen(
+    s: Screen.Edit,
+    onChange: (Entry) -> Unit,
+    onAmount: () -> Unit,
+    onCategory: () -> Unit,
+    onSave: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val settings = remember { Store.settings(context) }
+    val e = s.entry
+    val color = kindColor(e.kind)
+    var confirming by remember { mutableStateOf(false) }
+    val listState = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = listState) }) {
+        ScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            item { Text(tr("Change entry", "تعديل العملية"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconBadge(entryIcon(e), color, 30.dp)
+                    Text(kindSign(e.kind) + exact(e.amount), style = MaterialTheme.typography.title2, color = color)
+                }
+            }
+            item {
+                Text(
+                    listOf(dayHeader(e.date), clock(e.time, settings.clock12), e.description.trim()).filter { it.isNotEmpty() }.joinToString(" · "),
+                    style = MaterialTheme.typography.caption3,
+                    color = MaterialTheme.colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            item {
+                Chip(
+                    onClick = onAmount,
+                    label = { Text(tr("Amount", "المبلغ"), maxLines = 1) },
+                    secondaryLabel = { Text("${exact(e.amount)} ${settings.currency}", maxLines = 1) },
+                    icon = { IconBadge("#", color) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (e.kind == "expense" || e.kind == "income") {
+                item {
+                    Chip(
+                        onClick = onCategory,
+                        label = { Text(tr("Category", "الفئة"), maxLines = 1) },
+                        secondaryLabel = { Text(e.category.ifEmpty { "—" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = { IconBadge(categoryIcon(e.category), color) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            when (e.kind) {
+                "expense", "repay" -> item { AccountChip(tr(" From ", " من "), e.account, settings.accounts) { onChange(e.copy(account = it)) } }
+                "income" -> item { AccountChip(tr(" Into ", " إلى "), e.account, settings.accounts) { onChange(e.copy(account = it)) } }
+                "transfer" -> {
+                    item { AccountChip(tr(" From ", " من "), e.account, settings.allAccounts) { onChange(e.copy(account = it)) } }
+                    item { AccountChip(tr(" To ", " إلى "), e.toAccount, settings.allAccounts) { onChange(e.copy(toAccount = it)) } }
+                }
+            }
+            if (e.kind == "expense" || e.kind == "income") {
+                item { CountsChip(e.kind, !e.notSpending) { onChange(e.copy(notSpending = !e.notSpending)) } }
+            }
+            s.fee?.let { fee ->
+                item {
+                    Text(
+                        tr("+ ${exact(fee.amount)} fee, saved as its own entry. It moves and is deleted with this one.", "+ رسوم ${exact(fee.amount)} محفوظة كعملية منفصلة، تنتقل وتُحذف معها."),
+                        style = MaterialTheme.typography.caption3,
+                        color = MaterialTheme.colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            val accountsOk = e.kind != "transfer" || e.account != e.toAccount
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    CompactChip(
+                        onClick = { if (confirming) onDelete() else confirming = true },
+                        label = { Text(if (confirming) tr("Delete?", "حذف؟") else tr("Delete", "حذف")) },
+                        colors = if (confirming) ChipDefaults.primaryChipColors(backgroundColor = ExpenseColor, contentColor = Color.Black) else ChipDefaults.secondaryChipColors(),
+                    )
+                    CompactChip(
+                        onClick = onSave,
+                        enabled = e != s.original && e.amount > 0 && accountsOk,
+                        label = { Text(tr("Save", "حفظ")) },
+                        colors = ChipDefaults.primaryChipColors(backgroundColor = color, contentColor = Color.Black),
+                    )
+                }
+            }
+            if (confirming) {
+                item {
+                    Text(
+                        if (s.fee != null) tr("Tap Delete? again to delete it and its fee", "اضغط حذف؟ مرة أخرى لحذفها مع رسومها") else tr("Tap Delete? again to delete it", "اضغط حذف؟ مرة أخرى لحذفها"),
+                        style = MaterialTheme.typography.caption3,
+                        color = ExpenseColor,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            if (!accountsOk) {
+                item { Text(tr("Pick two different accounts", "اختر حسابين مختلفين"), style = MaterialTheme.typography.caption3, color = ExpenseColor) }
+            }
+        }
+    }
+}
+
+/** An entry's account; tap to move to the next one, starting from one that may no longer be listed. */
+@Composable
+private fun AccountChip(prefix: String, account: String, list: List<String>, pick: (String) -> Unit) {
+    val choices = if (account in list || account.isEmpty()) list else listOf(account) + list
+    CompactChip(
+        onClick = { if (choices.size > 1) pick(choices[(choices.indexOf(account) + 1) % choices.size]) },
+        label = { Text(categoryIcon(account) + prefix + account + if (choices.size > 1) "  ⇄" else "", maxLines = 1) },
+        colors = ChipDefaults.secondaryChipColors(),
+    )
+}
+
+/** The category list to change an entry's category; tap one to pick it. */
+@Composable
+private fun PickCategoryScreen(kind: String, current: String, onPick: (String) -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { Store.settings(context) }
+    val categories = remember { settings.categories(kind).let { if (current.isEmpty() || current in it) it else listOf(current) + it } }
+    val color = kindColor(kind)
+    val listState = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = listState) }) {
+        ScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            item { Text(tr("Category", "الفئة"), style = MaterialTheme.typography.title3) }
+            items(categories) { category ->
+                Chip(
+                    onClick = { onPick(category) },
+                    label = { Text((if (category == current) "✓ " else "") + category, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = { IconBadge(categoryIcon(category), color) },
+                    colors = ChipDefaults.primaryChipColors(backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                )
+            }
+        }
     }
 }
 

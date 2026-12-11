@@ -292,8 +292,9 @@ export function createFirestoreBackend(db: Firestore, uid: string): Backend {
   async function saveTxn(id: string, t: NewTransaction) {
     const data = withMonth(t)
     store.local(id, data)
-    notifyWatch()
-    await setDoc(doc(txns, id), stamped(data))
+    const write = setDoc(doc(txns, id), stamped(data))
+    notifyWatch(write)
+    await write
   }
 
   const view = (pick: (t: Transaction) => boolean, sort?: typeof newestFirst) => (cb: (t: Transaction[]) => void) =>
@@ -317,19 +318,25 @@ export function createFirestoreBackend(db: Firestore, uid: string): Backend {
             .catch(() => {})
       }),
     saveSettings: async (s) => {
-      notifyWatch()
       // Nothing saved yet (or not seen yet): write it whole.
-      if (!known?.exists) return setDoc(userDoc('settings', 'main'), s)
+      if (!known?.exists) {
+        const write = setDoc(userDoc('settings', 'main'), s)
+        notifyWatch(write)
+        return write
+      }
       // Otherwise only the fields that changed, so two devices saving different things both keep theirs.
       const { set, remove } = settingsChanges(known.settings, s)
       if (!Object.keys(set).length && !remove.length) return
-      await updateDoc(userDoc('settings', 'main'), { ...set, ...Object.fromEntries(remove.map((k) => [k, deleteField()])) })
+      const write = updateDoc(userDoc('settings', 'main'), { ...set, ...Object.fromEntries(remove.map((k) => [k, deleteField()])) })
+      notifyWatch(write)
+      await write
     },
     watchPlan: (month, cb) =>
       onSnapshot(userDoc('plans', month), (snap) => cb((snap.data() as MonthPlan | undefined) ?? null)),
     savePlan: async (month, p) => {
-      notifyWatch()
-      await setDoc(userDoc('plans', month), clean(p))
+      const write = setDoc(userDoc('plans', month), clean(p))
+      notifyWatch(write)
+      await write
     },
     watchTransactions: (month, cb) => view((t) => t.month === month, newestFirst)(cb),
     watchRange: (from, to, cb) => view((t) => t.month >= from && t.month <= to)(cb),
@@ -337,18 +344,20 @@ export function createFirestoreBackend(db: Firestore, uid: string): Backend {
     updateTransaction: (id, t) => saveTxn(id, t),
     deleteTransaction: async (id) => {
       store.local(id, null)
-      notifyWatch()
-      await setDoc(doc(txns, id), tombstone())
+      const write = setDoc(doc(txns, id), tombstone())
+      notifyWatch(write)
+      await write
     },
     importAll: async (data) => {
       await store.ready()
       for (const { id, ...t } of data.transactions) store.local(id, withMonth(t))
-      notifyWatch()
-      await commitInChunks([
+      const write = commitInChunks([
         [userDoc('settings', 'main'), data.settings],
         ...Object.entries(data.plans).map(([m, p]) => [doc(plans, m), clean(p)] as [DocumentReference, object]),
         ...data.transactions.map(({ id, ...t }) => [doc(txns, id), stamped(withMonth(t))] as [DocumentReference, object]),
       ])
+      notifyWatch(write)
+      await write
     },
     exportAll: async () => {
       // Transactions come from the synced copy, not a fresh read of every document.
@@ -362,13 +371,14 @@ export function createFirestoreBackend(db: Firestore, uid: string): Backend {
     clearAll: async () => {
       const [t, p] = await Promise.all([store.ready(), getDocs(plans)])
       for (const x of t) store.local(x.id, null)
-      notifyWatch()
       // Entries become tombstones so the watch and other devices see them go.
-      await commitInChunks([
+      const write = commitInChunks([
         ...t.map((x) => [doc(txns, x.id), tombstone()] as [DocumentReference, object]),
         ...p.docs.map((d) => [d.ref, null] as [DocumentReference, null]),
         [userDoc('settings', 'main'), null],
       ])
+      notifyWatch(write)
+      await write
     },
   }
 }

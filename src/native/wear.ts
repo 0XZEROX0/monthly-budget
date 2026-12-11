@@ -65,11 +65,20 @@ let pingTimer: ReturnType<typeof setTimeout> | undefined
 /**
  * After an edit on the phone, nudges the watch to sync now instead of waiting for its hourly
  * check. Several edits in a row send one nudge.
+ *
+ * Pass the write's promise: the nudge then goes once Firestore has the change. Sent any
+ * earlier, the watch can ask for changes before the write lands (common right after the app
+ * opens from a bank SMS notification, while Firestore is still connecting) and then not look
+ * again for an hour.
  */
-export function notifyWatch() {
+export function notifyWatch(after?: Promise<unknown>) {
   if (!Capacitor.isNativePlatform()) return
-  clearTimeout(pingTimer)
-  pingTimer = setTimeout(() => Wear.ping().catch(() => {}), 3_000)
+  const nudge = () => {
+    clearTimeout(pingTimer)
+    pingTimer = setTimeout(() => Wear.ping().catch(() => {}), 1_000)
+  }
+  if (after) void after.then(nudge, nudge)
+  else nudge()
 }
 
 let lastSms = ''
