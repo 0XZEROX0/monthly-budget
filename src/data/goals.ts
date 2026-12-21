@@ -13,8 +13,22 @@ export interface GoalProgress {
   daysLeft: number | null
 }
 
-export function goalProgress(g: Goal, balances: Balances, now = today()): GoalProgress {
-  const saved = g.accounts.reduce((a, name) => a + (balances.accounts[name] ?? 0), 0)
+/**
+ * What counts toward a goal right now: its accounts' balances, or for a total-capital goal
+ * every account (`names`, when given, so a removed account's old balance is left out), and
+ * for a net-worth goal minus what's still owed on debts.
+ */
+export function goalSaved(g: Goal, balances: Balances, names?: string[]): number {
+  if (!g.total) return g.accounts.reduce((a, name) => a + (balances.accounts[name] ?? 0), 0)
+  const keys = names ?? Object.keys(balances.accounts)
+  const capital = keys.reduce((a, name) => a + (balances.accounts[name] ?? 0), 0)
+  if (g.total === 'capital') return capital
+  const owed = Object.values(balances.debts).reduce((a, v) => a + Math.max(0, v), 0)
+  return capital - owed
+}
+
+export function goalProgress(g: Goal, balances: Balances, now = today(), names?: string[]): GoalProgress {
+  const saved = goalSaved(g, balances, names)
   const left = Math.max(0, g.target - saved)
   const pct = g.target > 0 ? Math.min(100, Math.max(0, (saved / g.target) * 100)) : 0
   if (!g.deadline) return { saved, pct, left, monthsLeft: null, perMonth: null, daysLeft: null }

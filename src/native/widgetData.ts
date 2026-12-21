@@ -91,7 +91,7 @@ export function widgetData(month: string, s: MonthSummary, settings: Settings, t
   })
   const dateLabel = (iso: string) => formatDateWith(new Date(iso + 'T00:00'), { day: 'numeric', month: 'short', year: 'numeric' })
   const goals = (settings.goals ?? []).map((g) => {
-    const p = goalProgress(g, s.end)
+    const p = goalProgress(g, s.end, undefined, settings.accounts.map((a) => a.name))
     const done = p.left <= 0
     const late = !done && p.daysLeft !== null && p.daysLeft < 0
     const status = done
@@ -102,7 +102,7 @@ export function widgetData(month: string, s: MonthSummary, settings: Settings, t
           ? tr('{amount}/month to reach it by {date}', { amount: money(p.perMonth), date: dateLabel(g.deadline!) })
           : tr('{amount} to go', { amount: money(p.left) })
     return {
-      icon: done ? '🎉' : categoryIcon(g.accounts[0] ?? 'saving'),
+      icon: done ? '🎉' : g.total ? '💎' : categoryIcon(g.accounts[0] ?? 'saving'),
       name: g.name,
       saved: money(p.saved),
       target: money(g.target),
