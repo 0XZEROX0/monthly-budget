@@ -5,6 +5,7 @@ import { BUILT_IN_FEES, defaultFee, feeCategory, feeFollowing, feeFor, feeIdFor,
 import { msg, t as tr } from '../i18n'
 import { categoryIcon } from '../data/icons'
 import { formatNumber, parseAmount, today } from '../data/month'
+import { half, splitCategory, splitEntries, splitIdFor, splitWho } from '../data/split'
 import type { Backend, FeeTemplate, NewTransaction, Settings, Transaction, TxnKind } from '../data/types'
 import { ask, askForm, askText, showAlert } from './dialog'
 import { askEditCategory, askNewCategory } from './categoryRename'
@@ -16,6 +17,8 @@ interface Props {
   existing: Transaction | null
   /** The fee saved with `existing`, if it has one: it moves, and is deleted, along with it. */
   existingFee?: Transaction
+  /** The other person's part of `existing`, when it was split (src/data/split.ts). */
+  existingSplit?: Transaction
   /** A new entry filled in from elsewhere (a bank SMS), saved under this id so it is only added once. */
   draft?: { id: string; txn: NewTransaction; fee?: { fee: FeeKind; amount?: number } }
   onSaved?: (t: NewTransaction) => void
@@ -80,7 +83,7 @@ const shiftDay = (iso: string, days: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export function TransactionForm({ backend, settings: saved, month, existing, existingFee, draft, onSaved, onClose, startOn, guided }: Props) {
+export function TransactionForm({ backend, settings: saved, month, existing, existingFee, existingSplit, draft, onSaved, onClose, startOn, guided }: Props) {
   // Accounts and categories added here show at once, before the saved settings come back.
   const [settings, setSettings] = useState(saved)
   if (saved !== settings && saved.accounts.length >= settings.accounts.length && saved.categories.expense.length >= settings.categories.expense.length && saved.categories.income.length >= settings.categories.income.length) setSettings(saved)
@@ -96,7 +99,8 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
   const [tab, setTab] = useState<Tab>(init ? tabOf(init.kind) : startOn ?? 'expense')
   const [debtMode, setDebtMode] = useState<'repay' | 'borrow'>(init?.kind === 'borrow' ? 'borrow' : 'repay')
   // A draft with no amount yet (a bank SMS in another currency, with no rate) starts empty.
-  const [amount, setAmount] = useState(init && init.amount ? String(init.amount) : '')
+  // A split entry opens with the whole amount; the parts are shown below it.
+  const [amount, setAmount] = useState(init && init.amount ? String(existingSplit ? Math.round((init.amount + existingSplit.amount) * 100) / 100 : init.amount) : '')
   const [date, setDate] = useState(init?.date ?? defaultDate)
   const [description, setDescription] = useState(init?.description ?? '')
   const [notSpending, setNotSpending] = useState(!!init?.notSpending)
@@ -122,6 +126,12 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
   // A fee the SMS states stays when the account is changed.
   const [feeTouched, setFeeTouched] = useState(!!draft?.fee?.amount)
   const [debt, setDebt] = useState(init?.debt ?? settings.debts[0]?.name ?? '')
+  // Split: part of an expense was for someone else, saved as its own expense in its own category.
+  const [split, setSplit] = useState(!!existingSplit)
+  const [theirPart, setTheirPart] = useState(existingSplit ? String(existingSplit.amount) : '')
+  const [splitFor, setSplitFor] = useState(existingSplit ? splitWho(existingSplit, existing?.description ?? '') : '')
+  const [theirCategory, setTheirCategory] = useState(existingSplit?.category ?? splitCategory(settings.categories.expense))
+  const [payBack, setPayBack] = useState(!!existingSplit?.notSpending)
 
   const catKind = tab === 'income' ? 'income' : 'expense'
   const categories = settings.categories[catKind]
@@ -167,6 +177,13 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
   // Shown before any amount is typed too: InstaPay's minimum of 0.5 straight away.
   const feeShown = feeValue || (showFee && feeTemplate && !(amountValue > 0) ? feeTemplate.min ?? 0 : 0)
   const money2 = (n: number) => `${settings.currency} ${formatNumber(n)}`
+  const splitting = tab === 'expense' && split
+  const theirsValue = parseAmount(theirPart)
+  const mineValue = amountValue > 0 && theirsValue > 0 ? Math.round((amountValue - theirsValue) * 100) / 100 : NaN
+  const toggleSplit = (on: boolean) => {
+    setSplit(on)
+    if (on && !theirPart && amountValue > 0) setTheirPart(String(half(amountValue)))
+  }
   const ownTemplates = settings.feeTemplates ?? []
   const pickFee = (id: FeeKind) => {
     setFee(id)
@@ -211,6 +228,7 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
     if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return void showAlert(clock12 ? tr('Type the time like 09:30 and pick AM or PM.') : tr('Type the time like 09:30 or 21:15.'))
     const base = { amount: value, date, ...(time && { time }), description: description.trim(), category: '' }
     let t: NewTransaction
+    let splitPart: NewTransaction | undefined
     if (tab === 'expense' || tab === 'income') t = { ...base, kind: tab, category, account, ...(notSpending && { notSpending: true }) }
     else if (tab === 'transfer') {
       if (account === toAccount) return void showAlert(tr('Pick two different accounts.'))
@@ -219,12 +237,23 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
     else t = { ...base, kind: 'borrow', debt, ...(account ? { account } : {}) }
     // Keep an imported entry's month unless the date moved it to another month.
     if (existing && existing.date.slice(0, 7) !== existing.month && date === existing.date) t.month = existing.month
+    if (splitting) {
+      const parts = splitEntries(t, { theirs: parseAmount(theirPart), who: splitFor, category: theirCategory, notCounted: payBack })
+      if (!parts) return void showAlert(tr('Their part has to be more than zero and less than the whole amount.'))
+      t = parts.mine
+      splitPart = parts.theirs
+      // A new category typed for their part, like Gifts, is added to the list.
+      if (!settings.categories.expense.includes(theirCategory)) saveSettings({ ...settings, categories: { ...settings.categories, expense: [...settings.categories.expense, theirCategory] } })
+    }
     const id = existing?.id ?? draft?.id
-    if (feeValue > 0) {
+    // An entry with a fee or a split part is saved under an id picked here, so they can be saved next to it.
+    const mainId = id ?? (feeValue > 0 || splitPart ? crypto.randomUUID() : undefined)
+    report(mainId ? backend.updateTransaction(mainId, t) : backend.addTransaction(t))
+    if (mainId && splitPart) report(backend.updateTransaction(splitIdFor(mainId), splitPart))
+    else if (existingSplit) report(backend.deleteTransaction(existingSplit.id))
+    if (mainId && feeValue > 0) {
       // The fee is its own expense from the same account, saved next to the entry it belongs to.
-      const mainId = id ?? crypto.randomUUID()
       const label = feeTemplate ? feeName(feeTemplate) : tr('Transfer')
-      report(backend.updateTransaction(mainId, t))
       report(
         backend.updateTransaction(feeIdFor(mainId), {
           kind: 'expense',
@@ -237,7 +266,7 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
           description: `${tr('{name} fee', { name: label })}${t.description ? ` · ${t.description}` : ''}`,
         }),
       )
-    } else report(id ? backend.updateTransaction(id, t) : backend.addTransaction(t))
+    }
     // Its fee keeps its amount and follows the entry's date, time and account.
     const movedFee = existingFee && feeFollowing(existingFee, t)
     if (existingFee && movedFee) report(backend.updateTransaction(existingFee.id, movedFee))
@@ -246,10 +275,15 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
   }
 
   const remove = async () => {
-    const question = existingFee ? tr('Delete this entry and its {amount} fee?', { amount: money2(existingFee.amount) }) : tr('Delete this entry?')
+    const question = existingFee
+      ? tr('Delete this entry and its {amount} fee?', { amount: money2(existingFee.amount) })
+      : existingSplit
+        ? tr('Delete this entry and the {amount} part that was for someone else?', { amount: money2(existingSplit.amount) })
+        : tr('Delete this entry?')
     if (!existing || !(await ask(question, { ok: tr('Delete'), danger: true }))) return
     report(backend.deleteTransaction(existing.id))
     if (existingFee) report(backend.deleteTransaction(existingFee.id))
+    if (existingSplit) report(backend.deleteTransaction(existingSplit.id))
     onClose()
   }
 
@@ -346,6 +380,39 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
                 <span className="cat-name">{tr('New')}</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {tab === 'expense' && (
+          <label className="edit-row toggle-row">
+            <span className="grow">
+              {tr('Split with someone')}
+              <span className="muted small block">{tr('Part of it was for someone else. Only your part counts in {category}.', { category: category || tr('the category') })}</span>
+            </span>
+            <input type="checkbox" role="switch" checked={split} onChange={(e) => toggleSplit(e.target.checked)} />
+          </label>
+        )}
+        {splitting && (
+          <div className="field split-box">
+            <span className="field-label">
+              {tr('Their part')}
+              {mineValue > 0 && <span className="muted small"> · {tr('your part {amount}', { amount: money2(mineValue) })}</span>}
+            </span>
+            <div className="row">
+              <input className="grow" inputMode="decimal" value={theirPart} onChange={(e) => setTheirPart(e.target.value)} placeholder={tr('Their part')} aria-label={tr('Their part')} />
+              <button type="button" className={`chip ${amountValue > 0 && theirsValue === half(amountValue) ? 'active' : ''}`} onClick={() => amountValue > 0 && setTheirPart(String(half(amountValue)))}>
+                {tr('Half')}
+              </button>
+            </div>
+            <input value={splitFor} onChange={(e) => setSplitFor(e.target.value)} placeholder={tr('Who was it for? Like Sister (optional)')} aria-label={tr('Who was it for?')} />
+            <Chips label={tr('Their part goes to')} options={settings.categories.expense.includes(theirCategory) ? settings.categories.expense : [theirCategory, ...settings.categories.expense]} value={theirCategory} onChange={setTheirCategory} />
+            <label className="edit-row toggle-row">
+              <span className="grow">
+                {tr("They'll pay me back")}
+                <span className="muted small block">{tr('Their part still comes out of {account}, but stays out of spending.', { account: account || tr('the account') })}</span>
+              </span>
+              <input type="checkbox" role="switch" checked={payBack} onChange={(e) => setPayBack(e.target.checked)} />
+            </label>
           </div>
         )}
 
