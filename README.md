@@ -56,6 +56,7 @@ debts and categories of a real "Monthly budget" Google Sheet.
 | **Expenses, income, transfers and debts** | One add form with big category icons. Transfers move money between accounts without counting as spending. |
 | **Transfer fees** | InstaPay (0.1%, EGP 0.5 to 20), e-wallet (1%), a typed fee, or your own fee templates. The fee and total show live as you type, and the fee is saved as its own expense. |
 | **Quick add** | Add a new account or category straight from the add form. |
+| **Voice with Gemini** | "Hey Google, add a task: expense 50 food" on the phone or the watch adds it without opening the app ([setup](scripts/voice-bridge/README.md)). |
 | **Transactions** | Grouped by day, with search and All / Spent / Income / Moves filters. |
 
 #### 📝 Planning and staying on track
