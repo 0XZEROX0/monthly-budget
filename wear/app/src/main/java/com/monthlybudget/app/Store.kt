@@ -63,7 +63,15 @@ data class Glance(
 data class CategoryRow(val category: String, val planned: Double, val actual: Double)
 
 /** An account's balance at the end of this month; type is cash, bank or investment. */
-data class Balance(val name: String, val type: String, val amount: Double, val interest: Double = 0.0, val interestPct: Double = 0.0)
+data class Balance(
+    val name: String,
+    val type: String,
+    val amount: Double,
+    val interest: Double = 0.0,
+    val interestPct: Double = 0.0,
+    /** The account this one is part of (e.g. Bank Car inside Bank); its own balance stays in [amount]. */
+    val parent: String = "",
+)
 
 /** An entry for the recent list, worded as the phone's Transactions tab words it. */
 data class Txn(
@@ -102,6 +110,8 @@ data class Goal(
     val target: Double,
     val deadline: String?,
     val perMonth: Double?,
+    /** "capital" (every account) or "net" (every account minus debts); empty for chosen accounts. */
+    val total: String = "",
 )
 
 /** A purchase or income saved again with one tap. */
@@ -248,7 +258,7 @@ object Store {
                 }
         }
         val balances = o.optJSONArray("balances")?.let { a ->
-            (0 until a.length()).map { a.getJSONObject(it) }.map { Balance(it.getString("name"), it.getString("type"), it.getDouble("amount"), it.optDouble("interest", 0.0), it.optDouble("interestPct", 0.0)) }
+            (0 until a.length()).map { a.getJSONObject(it) }.map { Balance(it.getString("name"), it.getString("type"), it.getDouble("amount"), it.optDouble("interest", 0.0), it.optDouble("interestPct", 0.0), it.optString("parent")) }
         } ?: emptyList()
         val suggested = o.optJSONArray("suggested")?.let(::favoritesFrom) ?: emptyList()
         val due = o.optJSONArray("due")?.let { a ->
@@ -266,6 +276,7 @@ object Store {
                     it.getString("name"), accounts, it.getDouble("saved"), it.getDouble("target"),
                     if (it.isNull("deadline")) null else it.getString("deadline"),
                     if (it.isNull("perMonth")) null else it.getDouble("perMonth"),
+                    it.optString("total"),
                 )
             }
         } ?: emptyList()
@@ -295,7 +306,7 @@ object Store {
         val balances = JSONArray()
         for (b in d.balances) balances.put(
                 JSONObject().put("name", b.name).put("type", b.type).put("amount", b.amount)
-                    .put("interest", b.interest).put("interestPct", b.interestPct),
+                    .put("interest", b.interest).put("interestPct", b.interestPct).put("parent", b.parent),
             )
         val o = JSONObject()
             .put("incomePlanned", d.incomePlanned)
@@ -322,7 +333,7 @@ object Store {
                         a.put(
                             JSONObject().put("name", g.name).put("accounts", JSONArray(g.accounts)).put("saved", g.saved)
                                 .put("target", g.target).put("deadline", g.deadline ?: JSONObject.NULL)
-                                .put("perMonth", g.perMonth ?: JSONObject.NULL),
+                                .put("perMonth", g.perMonth ?: JSONObject.NULL).put("total", g.total),
                         )
                     }
                 },

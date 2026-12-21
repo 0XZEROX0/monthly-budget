@@ -206,7 +206,9 @@ private fun App(start: String?, onStarted: () -> Unit, finish: () -> Unit) {
             onPickCategory = { kind, amount -> screen = Screen.Category(kind, amount) },
             page = homePage,
             onPage = { homePage = it },
-            onEdit = { id ->
+            onEdit = { tapped ->
+                // Someone else's part of a split expense opens the expense it was split from, as on the phone.
+                val id = tapped.removeSuffix("-split").takeIf { it != tapped && Budget.entryFor(context, it) != null } ?: tapped
                 Budget.entryFor(context, id)?.let { e -> screen = Screen.Edit(e, e, Budget.feeOf(context, id)) }
             },
             onPayBill = { bill ->
@@ -590,7 +592,17 @@ private fun HomeScreen(
                         item { ListHeader { Text(tr("Accounts", "الحسابات")) } }
                         val liquid = d.balances.filter { it.type != "investment" }
                         if (liquid.size > 1) item { Line(tr("Cash + bank", "كاش + بنك"), secret(liquid.sumOf { it.amount }), null, MaterialTheme.colors.onSurface) }
-                        items(d.balances) { b -> BalanceLine(b, secret(b.amount)) }
+                        // A parent shows what the real account holds: its own balance plus its parts', listed under it.
+                        items(d.balances) { b ->
+                            val parts = d.balances.filter { it.parent == b.name }
+                            val shown = b.amount + parts.sumOf { it.amount }
+                            val note = when {
+                                b.parent.isNotEmpty() -> tr("part of ${b.parent}", "جزء من ${b.parent}")
+                                parts.isNotEmpty() && !hidden -> tr("${whole(b.amount)} free", "${whole(b.amount)} متاح")
+                                else -> null
+                            }
+                            BalanceLine(b, secret(shown), shown, note, child = b.parent.isNotEmpty())
+                        }
                     }
                     if (d != null && d.goals.isNotEmpty()) {
                         item { ListHeader { Text(tr("Goals", "الأهداف")) } }
@@ -882,11 +894,12 @@ private fun TxnLine(t: Txn, clock12: Boolean, onClick: (() -> Unit)? = null, onL
 }
 
 @Composable
-private fun BalanceLine(b: Balance, amount: String) {
+private fun BalanceLine(b: Balance, amount: String, value: Double = b.amount, note: String? = null, child: Boolean = false) {
     val tint = if (b.type == "investment") MaterialTheme.colors.secondary else MaterialTheme.colors.primary
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(start = if (child) 14.dp else 0.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colors.surface.copy(alpha = 0.5f))
             .padding(horizontal = 8.dp, vertical = 5.dp),
@@ -896,13 +909,14 @@ private fun BalanceLine(b: Balance, amount: String) {
         IconBadge(categoryIcon(b.name), tint)
         Column(Modifier.weight(1f)) {
             Text(b.name, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            note?.let { Text(it, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // As on the phone: an investment's value includes its expected interest.
             if (b.interestPct > 0 && amount != MASK) {
                 val pct = String.format(Locale.US, "%.1f", b.interestPct).removeSuffix(".0")
                 Text(tr("incl. ~${whole(b.interest)} interest ($pct%)", "شامل ~${whole(b.interest)} فائدة ($pct%)"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant)
             }
         }
-        Text(amount, style = MaterialTheme.typography.caption1, color = if (b.amount < 0) ExpenseColor else MaterialTheme.colors.onSurface)
+        Text(amount, style = MaterialTheme.typography.caption1, color = if (value < 0) ExpenseColor else MaterialTheme.colors.onSurface)
     }
 }
 
@@ -959,7 +973,7 @@ private fun GoalLine(goal: Goal, hidden: Boolean) {
     val pct = (fraction * 100).toInt()
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("🎯 ", fontSize = 12.sp)
+            Text(if (goal.total.isNotEmpty()) "💎 " else "🎯 ", fontSize = 12.sp)
             Text(goal.name, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(if (hidden) "$pct%" else "${compact(goal.saved)} / ${compact(goal.target)}", style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant)
         }
@@ -974,6 +988,12 @@ private fun GoalLine(goal: Goal, hidden: Boolean) {
             else -> null
         }
         note?.let { Text(it, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.primary) }
+        // What it counts, as the phone's Summary words it.
+        when (goal.total) {
+            "capital" -> tr("All accounts", "كل الحسابات")
+            "net" -> tr("All accounts minus debts", "كل الحسابات ناقص الديون")
+            else -> null
+        }?.let { Text(it, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant) }
     }
 }
 

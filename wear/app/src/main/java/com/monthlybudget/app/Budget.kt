@@ -57,6 +57,7 @@ object Budget {
         Store.saveGlance(context, glance)
         val sinceOpening = if (openingMonth != null) history.filter { (it["month"] as? String ?: "") in openingMonth..month } else txns
         val balances = balances(settingsDoc, sinceOpening)
+        val owed = debtsOwed(settingsDoc, sinceOpening)
         Store.saveReport(context, buildReport(month, accountTypes(settingsDoc), settings.debtCategory, history))
         Store.saveDetail(
             context,
@@ -64,7 +65,7 @@ object Budget {
                 balances = balances,
                 suggested = suggested(txns),
                 due = dueBills(settingsDoc, txns, month),
-                goals = goals(settingsDoc, balances),
+                goals = goals(settingsDoc, balances, owed),
             ),
         )
         // An open app redraws with the new figures (a sync from the phone's nudge runs in the background).
@@ -139,19 +140,62 @@ object Budget {
 
     private fun balances(doc: Map<String, Any?>?, history: List<Map<String, Any?>>): List<Balance> {
         val accountMaps = (doc?.get("accounts") as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-        val accounts = accountTypes(doc)
+        val saved = accountTypes(doc)
+        // Listed with parts under their parent; entries without an account still go to the first saved one.
+        val accounts = saved.let { all ->
+            val order = nested(accountMaps).mapNotNull { it["name"] as? String }
+            if (order.size == all.size) order.mapNotNull { n -> all.firstOrNull { it.first == n } } else all
+        }
         val interestPct = accountMaps.associate { (it["name"] as? String) to ((it["interestPct"] as? Double) ?: 0.0) }
+        val parents = parents(accountMaps)
         val opening = ((doc?.get("opening") as? Map<*, *>)?.get("accounts") as? Map<*, *>) ?: emptyMap<String, Any?>()
         val total = mutableMapOf<String, Double>()
         for ((k, v) in opening) if (k is String && v is Double) total[k] = v
-        for (t in history) for ((k, v) in accountEffects(t, accounts.first().first)) total[k] = (total[k] ?: 0.0) + v
+        for (t in history) for ((k, v) in accountEffects(t, saved.first().first)) total[k] = (total[k] ?: 0.0) + v
         // Investments show their value with the expected interest, as the phone's Summary does.
         return accounts.map { (name, type) ->
             val end = total[name] ?: 0.0
             val pct = if (type == "investment") interestPct[name] ?: 0.0 else 0.0
             val interest = end * pct / 100
-            Balance(name, type, end + interest, interest, pct)
+            Balance(name, type, end + interest, interest, pct, parents[name] ?: "")
         }
+    }
+
+    /**
+     * Account name to the account it's part of (parentOf in src/data/accounts.ts): the parent
+     * has to exist and be top level itself, so there's only ever one level.
+     */
+    private fun parents(accounts: List<Map<*, *>>): Map<String, String> {
+        val named = accounts.mapNotNull { a -> (a["name"] as? String)?.let { it to (a["parent"] as? String) } }.toMap()
+        fun topLevel(name: String) = named[name].let { p -> p.isNullOrEmpty() || p == name || p !in named }
+        return named.mapNotNull { (name, parent) ->
+            if (parent.isNullOrEmpty() || parent == name || parent !in named || !topLevel(parent)) null else name to parent
+        }.toMap()
+    }
+
+    /** Accounts in their saved order with each one's parts right after it (nestedAccounts in accounts.ts). */
+    private fun nested(accounts: List<Map<*, *>>): List<Map<*, *>> {
+        val parents = parents(accounts)
+        return accounts.filter { (it["name"] as? String) !in parents }.flatMap { top ->
+            listOf(top) + accounts.filter { parents[it["name"] as? String] == top["name"] }
+        }
+    }
+
+    /** What's still owed on each debt: opening debts plus borrowing, minus repayments (effects() in summary.ts). */
+    private fun debtsOwed(doc: Map<String, Any?>?, history: List<Map<String, Any?>>): Double {
+        val opening = ((doc?.get("opening") as? Map<*, *>)?.get("debts") as? Map<*, *>) ?: emptyMap<String, Any?>()
+        val total = mutableMapOf<String, Double>()
+        for ((k, v) in opening) if (k is String && v is Double) total[k] = v
+        for (t in history) {
+            val debt = t["debt"] as? String
+            if (debt.isNullOrEmpty()) continue
+            val amount = (t["amount"] as? Double) ?: 0.0
+            when (t["kind"]) {
+                "repay" -> total[debt] = (total[debt] ?: 0.0) - amount
+                "borrow", "adjust" -> total[debt] = (total[debt] ?: 0.0) + amount
+            }
+        }
+        return total.values.sumOf { maxOf(0.0, it) }
     }
 
     private fun parseSettings(doc: Map<String, Any?>?): WatchSettings {
@@ -159,10 +203,9 @@ object Budget {
         if (doc == null) return d
         val cats = doc["categories"] as? Map<*, *>
         fun strings(v: Any?) = (v as? List<*>)?.filterIsInstance<String>()
-        val accounts = (doc["accounts"] as? List<*>)
-            ?.mapNotNull { it as? Map<*, *> }
-            ?.filter { it["type"] != "investment" }
-            ?.mapNotNull { it["name"] as? String }
+        // Parts come right after the account they belong to, as in the phone's add form.
+        val accountMaps = nested((doc["accounts"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty())
+        val accounts = accountMaps.filter { it["type"] != "investment" }.mapNotNull { it["name"] as? String }.takeIf { doc["accounts"] is List<*> }
         return WatchSettings(
             currency = doc["currency"] as? String ?: d.currency,
             expense = strings(cats?.get("expense")) ?: d.expense,
@@ -171,7 +214,7 @@ object Budget {
             // Like withDefaults in the web app: missing means the default.
             debtCategory = if (doc.containsKey("debtCategory")) doc["debtCategory"] as? String else d.debtCategory,
             clock12 = doc["clock12"] == true,
-            allAccounts = (doc["accounts"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("name") as? String }?.takeIf { it.isNotEmpty() } ?: d.allAccounts,
+            allAccounts = accountMaps.mapNotNull { it["name"] as? String }.takeIf { it.isNotEmpty() } ?: d.allAccounts,
             debts = (doc["debts"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("name") as? String }.orEmpty(),
             decimals = doc["decimals"] == true,
             arabic = doc["lang"] == "ar",
@@ -259,11 +302,18 @@ object Budget {
         }
     }
 
-    private fun goals(doc: Map<String, Any?>?, balances: List<Balance>): List<Goal> {
+    // goalSaved() in src/data/goals.ts: chosen accounts, or every account for total capital,
+    // and for net worth every account minus what's still owed on debts.
+    private fun goals(doc: Map<String, Any?>?, balances: List<Balance>, owed: Double): List<Goal> {
         val month = LocalDate.now().withDayOfMonth(1)
         return (doc?.get("goals") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { g ->
+            val total = (g["total"] as? String)?.takeIf { it == "capital" || it == "net" } ?: ""
             val accounts = (g["accounts"] as? List<*>).orEmpty().filterIsInstance<String>()
-            val saved = balances.filter { it.name in accounts }.sumOf { it.amount }
+            val saved = when (total) {
+                "capital" -> balances.sumOf { it.amount }
+                "net" -> balances.sumOf { it.amount } - owed
+                else -> balances.filter { it.name in accounts }.sumOf { it.amount }
+            }
             val target = (g["target"] as? Double) ?: 0.0
             val deadline = (g["deadline"] as? String)?.takeIf { it.length >= 7 }
             // Months left including this one, as the phone counts them.
@@ -272,7 +322,7 @@ object Budget {
                 val months = ((end.year - month.year) * 12 + end.monthValue - month.monthValue + 1).coerceAtLeast(1)
                 maxOf(0.0, target - saved) / months
             }
-            Goal(g["name"] as? String ?: "Goal", accounts, saved, target, deadline, perMonth)
+            Goal(g["name"] as? String ?: "Goal", accounts, saved, target, deadline, perMonth, total)
         }
     }
 
