@@ -1,9 +1,10 @@
+import { balanceWithParts, nestedAccounts } from '../data/accounts'
 import { goalProgress } from '../data/goals'
 import { categoryIcon } from '../data/icons'
 import { formatWhole, monthLabel, shiftDay, showTime, today } from '../data/month'
 import { countsAsSpending, newestFirst, type MonthSummary } from '../data/summary'
 import type { Settings, Transaction } from '../data/types'
-import { t as tr } from '../i18n'
+import { isRtl, t as tr } from '../i18n'
 import { formatDateWith, signedMoney } from '../data/month'
 
 /**
@@ -84,10 +85,11 @@ export function widgetData(month: string, s: MonthSummary, settings: Settings, t
       time: t.time ? showTime(t.time, settings.clock12) : '',
     }))
 
-  const accounts = settings.accounts.map((a) => {
-    const end = s.end.accounts[a.name] ?? 0
+  // Parts are listed under their parent, which shows the two added together.
+  const accounts = nestedAccounts(settings.accounts).map(({ account: a, child }) => {
+    const end = child ? (s.end.accounts[a.name] ?? 0) : balanceWithParts(settings.accounts, s.end.accounts, a.name)
     const interest = a.type === 'investment' ? (end * (a.interestPct ?? 0)) / 100 : 0
-    return { icon: categoryIcon(a.name), name: a.name, value: money(end + interest) }
+    return { icon: categoryIcon(a.name), name: child ? (isRtl() ? '↲ ' : '↳ ') + a.name : a.name, value: money(end + interest) }
   })
   const dateLabel = (iso: string) => formatDateWith(new Date(iso + 'T00:00'), { day: 'numeric', month: 'short', year: 'numeric' })
   const goals = (settings.goals ?? []).map((g) => {

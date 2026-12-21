@@ -1,4 +1,5 @@
 import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { balanceWithParts, nestedAccounts, parentOf } from '../data/accounts'
 import { categoryIcon } from '../data/icons'
 import { currentMonth, daysInMonth, formatCompact, formatPlain, formatWhole, shiftMonth, shortMonth, today } from '../data/month'
 import { budgetAlerts, countsAsIncome, countsAsSpending, savedIn, spentIn, type CategoryRow, type MonthSummary } from '../data/summary'
@@ -148,12 +149,14 @@ export const SummaryView = memo(function SummaryView({ backend, month, summary: 
           <span className="muted small">{t('Capital {amount}', { amount: secret(s.capital) })}</span>
         </div>
         <ul className="plain-list accounts">
-          {settings.accounts.map((a) => {
-            const end = s.end.accounts[a.name] ?? 0
-            const delta = end - (s.start.accounts[a.name] ?? 0)
+          {nestedAccounts(settings.accounts).map(({ account: a, child, children }) => {
+            // A parent shows what the real account holds: its own balance plus its parts'.
+            const own = s.end.accounts[a.name] ?? 0
+            const end = child ? own : balanceWithParts(settings.accounts, s.end.accounts, a.name)
+            const delta = end - (child ? (s.start.accounts[a.name] ?? 0) : balanceWithParts(settings.accounts, s.start.accounts, a.name))
             const interest = a.type === 'investment' ? (end * (a.interestPct ?? 0)) / 100 : 0
             return (
-              <li key={a.name}>
+              <li key={a.name} className={child ? 'account-part' : undefined}>
                 <button className="row-link grow" onClick={() => onOpen({ kind: 'account', value: a.name })}>
                 <span className="cat-icon">{categoryIcon(a.name)}</span>
                 <span className="grow list-main">
@@ -161,6 +164,8 @@ export const SummaryView = memo(function SummaryView({ backend, month, summary: 
                   <span className="muted small">
                     {hidden ? t('Amount hidden') : delta === 0 ? t('No change') : t('{amount} this month', { amount: signedMoney(delta > 0 ? '+' : '−', Math.abs(delta), currency) })}
                     {interest > 0 && !hidden && ' · ' + t('includes ~{amount} interest ({pct}%)', { amount: money(interest), pct: a.interestPct ?? 0 })}
+                    {children.length > 0 && !hidden && ' · ' + t('{amount} free', { amount: money(own) })}
+                    {child && ' · ' + t('part of {name}', { name: a.parent ?? '' })}
                   </span>
                 </span>
                 </button>
@@ -377,7 +382,8 @@ export const SummaryView = memo(function SummaryView({ backend, month, summary: 
           backend={backend}
           account={updating}
           month={month}
-          current={s.end.accounts[updating.name] ?? 0}
+          // A parent is updated to its real total; the difference lands on the parent itself.
+          current={parentOf(settings.accounts, updating) ? (s.end.accounts[updating.name] ?? 0) : balanceWithParts(settings.accounts, s.end.accounts, updating.name)}
           settings={settings}
           onClose={() => setUpdating(null)}
         />

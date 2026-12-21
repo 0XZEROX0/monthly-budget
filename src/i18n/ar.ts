@@ -640,4 +640,10 @@ export const AR: Record<string, string> = {
   "This deletes your account and all your budget data on every device, for good. It cannot be undone. Type DELETE to go on.": "سيُحذف حسابك وكل بيانات ميزانيتك على كل أجهزتك نهائيًا، ولا يمكن التراجع عن ذلك. اكتب DELETE للمتابعة.",
   "Your budget data is deleted. To remove the sign-in too, sign out, sign in again and choose Delete my account once more.": "حُذفت بيانات ميزانيتك. لحذف تسجيل الدخول أيضًا، سجّل الخروج ثم سجّل الدخول مرة أخرى واختر حذف حسابي مرة ثانية.",
   "Could not delete your account: {error}": "تعذّر حذف حسابك: {error}",
+  "{amount} free": "{amount} متاح",
+  "part of {name}": "جزء من {name}",
+  "Money set aside inside another account (like Bank Car inside Bank) can be marked as part of it. It keeps its own balance, and the main account shows both added together.": "المال المُجنَّب داخل حساب آخر (مثل حساب السيارة داخل البنك) يمكن تحديده كجزء منه. يحتفظ برصيده الخاص، ويعرض الحساب الرئيسي مجموعهما معًا.",
+  "Includes {names}": "يشمل {names}",
+  "Part of": "جزء من",
+  "{name} is part of": "{name} جزء من",
 }

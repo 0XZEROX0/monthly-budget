@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth'
 import { useRef, useState, type ReactNode } from 'react'
 import type { BankSms } from '../data/bankSms'
-import { ACCOUNT_TYPES, guessType } from '../data/accounts'
+import { ACCOUNT_TYPES, childrenOf, guessType, parentOf, removeAccount, setParent, syncPartTypes } from '../data/accounts'
 import { categoryIcon } from '../data/icons'
 import { formatWhole, monthLabel } from '../data/month'
 import type { Account, Backend, Debt, Kind, Settings } from '../data/types'
@@ -367,7 +367,8 @@ const NEW_TYPE = '\u0000new'
 
 function AccountsEditor({ settings, onSave, onEdit }: { settings: Settings; onSave: (s: Settings) => void; onEdit: EditHolder }) {
   const [name, setName] = useState('')
-  const set = (accounts: Account[]) => onSave({ ...settings, accounts })
+  // Parts follow their parent's type, whatever changed.
+  const set = (accounts: Account[]) => onSave({ ...settings, accounts: syncPartTypes(accounts) })
   const update = (i: number, a: Account) => set(settings.accounts.map((x, j) => (j === i ? a : x)))
   const types = [...ACCOUNT_TYPES.map((x) => ({ ...x, label: t(x.label) })), ...(settings.accountTypes ?? []).map((x) => ({ id: x, label: x }))]
   const setType = async (i: number, type: string) => {
@@ -376,16 +377,24 @@ function AccountsEditor({ settings, onSave, onEdit }: { settings: Settings; onSa
     if (!name) return
     const existing = types.find((x) => x.label.toLowerCase() === name.toLowerCase())
     const accounts = settings.accounts.map((x, j) => (j === i ? { ...x, type: existing?.id ?? name } : x))
-    onSave({ ...settings, accounts, ...(existing ? {} : { accountTypes: [...(settings.accountTypes ?? []), name] }) })
+    onSave({ ...settings, accounts: syncPartTypes(accounts), ...(existing ? {} : { accountTypes: [...(settings.accountTypes ?? []), name] }) })
   }
   return (
     <section className="card">
       <h2>{t('Accounts')}</h2>
       <p className="muted small">{t('Where your money is. Cash, bank, e-wallets and your own types count as liquidity; investments count toward capital. Tap one to change its name or icon.')}</p>
-      {settings.accounts.map((a, i) => (
+      <p className="muted small">{t('Money set aside inside another account (like Bank Car inside Bank) can be marked as part of it. It keeps its own balance, and the main account shows both added together.')}</p>
+      {settings.accounts.map((a, i) => {
+        const parent = parentOf(settings.accounts, a)
+        const parts = childrenOf(settings.accounts, a.name)
+        // Only accounts of their own can hold parts, one level deep.
+        const parents = settings.accounts.filter((x) => x.name !== a.name && !parentOf(settings.accounts, x))
+        return (
         <div className="edit-group" key={a.name}>
         <div className="edit-row">
           <HolderName name={a.name} onClick={() => onEdit('account', a.name)} />
+          {/* A part always has its parent's type. */}
+          {!parent && (
           <Picker
             label={t('{name} type', { name: a.name })}
             value={a.type}
@@ -395,11 +404,27 @@ function AccountsEditor({ settings, onSave, onEdit }: { settings: Settings; onSa
               { value: NEW_TYPE, label: t('+ New type…') },
             ]}
           />
-          <button className="icon ghost" aria-label={t('Remove {name}', { name: a.name })} onClick={() => ask(t('Remove {name}? Its past entries stay.', { name: a.name }), { ok: t('Remove'), danger: true }).then((ok) => ok && set(settings.accounts.filter((_, j) => j !== i)))}>
+          )}
+          <button className="icon ghost" aria-label={t('Remove {name}', { name: a.name })} onClick={() => ask(t('Remove {name}? Its past entries stay.', { name: a.name }), { ok: t('Remove'), danger: true }).then((ok) => ok && set(removeAccount(settings.accounts, a.name)))}>
             ×
           </button>
         </div>
-        {a.type === 'investment' && (
+        {parts.length > 0 ? (
+          <div className="edit-row sub-row">
+            <span className="grow muted small">{t('Includes {names}', { names: parts.map((x) => x.name).join(', ') })}</span>
+          </div>
+        ) : parents.length > 0 && (
+          <div className="edit-row sub-row">
+            <span className="grow muted small">{t('Part of')}</span>
+            <Picker
+              label={t('{name} is part of', { name: a.name })}
+              value={parent?.name ?? ''}
+              onChange={(v) => set(setParent(settings.accounts, a.name, v || undefined))}
+              options={[{ value: '', label: t('None') }, ...parents.map((x) => ({ value: x.name, label: x.name, icon: categoryIcon(x.name) }))]}
+            />
+          </div>
+        )}
+        {a.type === 'investment' && !parent && (
           <label className="edit-row sub-row">
             <span className="grow muted small">{t('Interest rate')}</span>
             <span className="mini">
@@ -409,7 +434,8 @@ function AccountsEditor({ settings, onSave, onEdit }: { settings: Settings; onSa
           </label>
         )}
         </div>
-      ))}
+        )
+      })}
       <AddRow placeholder={t('New account')} value={name} onChange={setName} onAdd={() => {
         const n = name.trim()
         if (n && !settings.accounts.some((a) => a.name === n)) set([...settings.accounts, { name: n, type: guessType(n) }])

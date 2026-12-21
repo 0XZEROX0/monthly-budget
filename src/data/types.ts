@@ -39,6 +39,12 @@ export interface Account {
   type: AccountType
   /** Expected yearly return for investments, in percent; shown as estimated interest. */
   interestPct?: number
+  /**
+   * The account this one is part of in real life, e.g. "Bank Car" set aside inside "Bank".
+   * It keeps its own balance and entries; the parent shows the two added together.
+   * One level only: a parent has no parent of its own.
+   */
+  parent?: string
 }
 
 export interface Debt {
