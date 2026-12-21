@@ -39,6 +39,12 @@ export interface Account {
   type: AccountType
   /** Expected yearly return for investments, in percent; shown as estimated interest. */
   interestPct?: number
+  /**
+   * The account this one is part of in real life, e.g. "Bank Car" set aside inside "Bank".
+   * It keeps its own balance and entries; the parent shows the two added together.
+   * One level only: a parent has no parent of its own.
+   */
+  parent?: string
 }
 
 export interface Debt {
@@ -131,8 +137,13 @@ export interface Bill {
 export interface Goal {
   id: string
   name: string
-  /** Bank and investment accounts whose balances count toward it. */
+  /** Bank and investment accounts whose balances count toward it (unused when `total` is set). */
   accounts: string[]
+  /**
+   * Count everything instead of chosen accounts: 'capital' adds up every account,
+   * 'net' takes what you still owe on debts off that (what you're worth).
+   */
+  total?: 'capital' | 'net'
   target: number
   /** YYYY-MM-DD, optional. */
   deadline?: string

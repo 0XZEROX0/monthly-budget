@@ -83,6 +83,17 @@ describe('savings goals', () => {
     expect(goalProgress({ id: 'g', name: 'x', accounts: ['Bank'], target: 0 }, balances).pct).toBe(0)
     expect(goalProgress({ id: 'g', name: 'x', accounts: ['Bank'], target: 100 }, { accounts: { Bank: -50 }, debts: {} }).pct).toBe(0)
   })
+  it('total capital adds up every account; net worth takes debts off', () => {
+    const all = { accounts: { Cash: 500, Bank: 3000, Thndr: 1500, Old: 999 }, debts: { 'Debt TRU': 1000, Valu: -20 } }
+    const names = ['Cash', 'Bank', 'Thndr']
+    const capital = goalProgress({ id: 'g', name: 'Worth', accounts: [], total: 'capital', target: 100000, deadline: '2027-12-31' }, all, '2026-12-21', names)
+    expect(capital.saved).toBe(5000)
+    expect(capital.left).toBe(95000)
+    expect(capital.monthsLeft).toBe(13)
+    const net = goalProgress({ id: 'g', name: 'Worth', accounts: ['Bank'], total: 'net', target: 100000 }, all, '2026-12-21', names)
+    expect(net.saved).toBe(4000)
+    expect(goalProgress({ id: 'g', name: 'Worth', accounts: [], total: 'capital', target: 10000 }, all).saved).toBe(5999)
+  })
 })
 
 describe('fees', () => {

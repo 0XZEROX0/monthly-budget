@@ -331,6 +331,10 @@ button.icon { width: 2.6rem; height: 2.6rem; padding: 0; font-size: 1.3rem; line
 .segmented.four button { font-size: 0.88rem; padding: 0.5rem 0.2rem; }
 .stat-sub { font-size: 0.7rem; color: var(--hero-muted); }
 .accounts li { align-items: center; }
+/* An account that is part of the one above it (e.g. money set aside inside Bank). */
+.accounts li.account-part { padding-inline-start: 1.6rem; position: relative; }
+.accounts li.account-part::before { content: ''; position: absolute; inset-inline-start: 0.7rem; top: 0; bottom: 50%; width: 0.6rem; border-inline-start: 2px solid var(--axis); border-bottom: 2px solid var(--axis); border-end-start-radius: 6px; }
+.accounts li.account-part .cat-icon { transform: scale(0.85); }
 .account-end { display: grid; justify-items: end; gap: 0.1rem; }
 .account-end strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .account-end .link { padding: 0; font-size: 0.78rem; }

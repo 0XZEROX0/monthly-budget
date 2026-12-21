@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useReorder } from './useReorder'
-import { guessType } from '../data/accounts'
+import { guessType, nestedAccounts } from '../data/accounts'
 import { BUILT_IN_FEES, defaultFee, feeCategory, feeFollowing, feeFor, feeIdFor, feeTemplates, type FeeKind } from '../data/fees'
 import { msg, t as tr } from '../i18n'
 import { categoryIcon } from '../data/icons'
@@ -91,7 +91,8 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
     setSettings(next)
     report(backend.saveSettings(next))
   }
-  const accounts = settings.accounts.map((a) => a.name)
+  // Parts come right after the account they belong to.
+  const accounts = nestedAccounts(settings.accounts).map((x) => x.account.name)
   const liquid = settings.accounts.filter((a) => a.type !== 'investment').map((a) => a.name)
   const defaultDate = today().startsWith(month) ? today() : `${month}-01`
 

@@ -50,7 +50,7 @@ export async function renameMoneyHolder(backend: Backend, settings: Settings, wh
   const target = (t: SmsTarget | undefined) => (t === `${what}:${from}` ? (`${what}:${to}` as SmsTarget) : t)
   const next: Settings = { ...settings, ...(settings.icons && { icons: renameKey(settings.icons, from, to) }) }
   if (what === 'account') {
-    next.accounts = settings.accounts.map((a) => (a.name === from ? { ...a, name: to } : a))
+    next.accounts = settings.accounts.map((a) => (a.name === from ? { ...a, name: to } : a)).map((a) => (a.parent === from ? { ...a, parent: to } : a))
     next.opening = { ...settings.opening, accounts: renameKey(settings.opening.accounts, from, to)! }
     if (settings.goals) next.goals = settings.goals.map((g) => ({ ...g, accounts: g.accounts.map((a) => swap(a)!) }))
     if (settings.bills) next.bills = settings.bills.map((b) => (b.account === from ? { ...b, account: to } : b))
