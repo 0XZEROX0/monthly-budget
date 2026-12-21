@@ -131,8 +131,13 @@ export interface Bill {
 export interface Goal {
   id: string
   name: string
-  /** Bank and investment accounts whose balances count toward it. */
+  /** Bank and investment accounts whose balances count toward it (unused when `total` is set). */
   accounts: string[]
+  /**
+   * Count everything instead of chosen accounts: 'capital' adds up every account,
+   * 'net' takes what you still owe on debts off that (what you're worth).
+   */
+  total?: 'capital' | 'net'
   target: number
   /** YYYY-MM-DD, optional. */
   deadline?: string
