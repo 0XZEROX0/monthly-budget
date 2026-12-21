@@ -353,13 +353,19 @@ object Budget {
      * when it's waiting for a connection.
      */
     suspend fun edit(context: Context, entry: Entry, fee: Entry?): Boolean {
-        val moved = fee?.takeIf { entry.account.isNotEmpty() && it.account != entry.account }?.copy(account = entry.account)
-        return write(context, listOfNotNull(entry, moved))
+        // A split part (someone else's share, src/data/split.ts) is paid from the same account too.
+        val moved = listOfNotNull(fee, splitOf(context, entry.id))
+            .filter { entry.account.isNotEmpty() && it.account != entry.account }
+            .map { it.copy(account = entry.account) }
+        return write(context, listOf(entry) + moved)
     }
 
-    /** Deletes an entry and its fee, leaving the marker the phone leaves so every device drops it. */
+    /** Someone else's part of a split expense (its own expense, id {id}-split), if it has one. */
+    fun splitOf(context: Context, id: String): Entry? = entryFor(context, "$id-split")
+
+    /** Deletes an entry with its fee and split part, leaving the marker the phone leaves so every device drops it. */
     suspend fun delete(context: Context, entry: Entry, fee: Entry?): Boolean =
-        write(context, listOfNotNull(entry, fee).map { it.copy(deleted = true) })
+        write(context, listOfNotNull(entry, fee, splitOf(context, entry.id)).map { it.copy(deleted = true) })
 
     private suspend fun write(context: Context, entries: List<Entry>): Boolean {
         sending.withLock { Store.saveQueue(context, Store.queue(context) + entries) }

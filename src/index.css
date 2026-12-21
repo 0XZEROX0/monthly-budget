@@ -726,3 +726,7 @@ button.side-add, .side-nav button { transition: width var(--panel-time) var(--ea
 .guide-foot { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.3rem; }
 .guide-foot button:not(.link) { padding: 0.5rem 0.9rem; border-radius: 10px; }
 button.card.guide-again { width: 100%; text-align: start; }
+
+/* Split expense: their part, who it was for and where it counts. */
+.split-box { gap: 0.6rem; padding: 0.75rem; border-radius: 14px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); }
+.split-box .row input { min-width: 0; }

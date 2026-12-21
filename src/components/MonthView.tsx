@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import { describe, draftFor, smsSettings, smsTxnId, useBankSms } from '../data/bankSms'
 import type { Rates } from '../data/rates'
 import { feeIdFor, smsFee } from '../data/fees'
+import { splitIdFor, splitMainId } from '../data/split'
 import { emptyPlan } from '../data/defaults'
 import { usePlan, useRange, useSettings, useToday, useTransactions } from '../data/hooks'
 import { currentMonth, dayLabel, formatWhole, monthLabel, shiftMonth } from '../data/month'
@@ -118,11 +119,17 @@ export function MonthView({ backend, user, onSignOut }: Props) {
     setMonth(m)
     setTab('summary')
   }, [])
+  // Every entry loaded, for finding the expense a split part belongs to.
+  const historyRef = useRef<Transaction[] | undefined>(undefined)
   // null: form closed; 'new': adding; a transaction: editing it.
   const [editing, setEditing] = useState<Transaction | 'new' | null>(null)
   const editEntry = useCallback(
     (entry: Transaction) => {
       // Balance updates have no form; they can only be removed.
+      // Someone else's part of a split expense opens the expense it was split from.
+      const main = splitMainId(entry.id)
+      const whole = main ? historyRef.current?.find((t) => t.id === main) : undefined
+      if (whole) return setEditing(whole)
       if (entry.kind !== 'adjust') return setEditing(entry)
       ask(t('Delete this balance update?'), { ok: t('Delete'), danger: true }).then((ok) => {
         if (ok) backend.deleteTransaction(entry.id).catch((e: Error) => showAlert(e.message))
@@ -232,6 +239,7 @@ export function MonthView({ backend, user, onSignOut }: Props) {
   const trendFrom = shiftMonth(month, -5)
   const opening = settings?.opening.month ?? month
   const history = useRange(backend, opening < trendFrom ? opening : trendFrom, month)
+  historyRef.current = history
 
   const loading = !settings || plan === undefined || !txns || !history
   // Worked out only when the data changes, not on every draw: it walks the whole history.
@@ -456,6 +464,7 @@ export function MonthView({ backend, user, onSignOut }: Props) {
           month={month}
           existing={editing === 'new' ? null : editing}
           existingFee={editing === 'new' ? undefined : history?.find((t) => t.id === feeIdFor(editing.id))}
+          existingSplit={editing === 'new' ? undefined : history?.find((t) => t.id === splitIdFor(editing.id))}
           startOn={editing === 'new' ? startOn : undefined}
           onClose={() => {
             setEditing(null)
