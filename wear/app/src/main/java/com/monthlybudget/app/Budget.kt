@@ -234,7 +234,7 @@ object Budget {
             val cat = when (t["kind"]) {
                 // "Don't count as an expense" entries leave the account but not the budget.
                 "expense" -> if (t["notSpending"] == true) null else t["category"] as? String
-                "repay" -> debtRow
+                "repay" -> if (t["notSpending"] == true) null else debtRow
                 else -> null
             } ?: continue
             actualBy[cat] = (actualBy[cat] ?: 0.0) + ((t["amount"] as? Double) ?: 0.0)
@@ -256,7 +256,7 @@ object Budget {
             when (t["kind"]) {
                 "income" -> if (t["notSpending"] != true) income += amount
                 "expense" -> if (t["notSpending"] != true) (t["category"] as? String)?.let { actualBy[it] = (actualBy[it] ?: 0.0) + amount }
-                "repay" -> debtRow?.let { actualBy[it] = (actualBy[it] ?: 0.0) + amount }
+                "repay" -> if (t["notSpending"] != true) debtRow?.let { actualBy[it] = (actualBy[it] ?: 0.0) + amount }
             }
         }
         val plannedExpense = plannedFor("expense")
@@ -358,7 +358,7 @@ object Budget {
             "expense" -> Txn(date, amount, note.ifEmpty { category }, catSub + account, categoryIcon(category), "−", kind, category, account, time)
             "income" -> Txn(date, amount, note.ifEmpty { category }, "${catSub}into $account", categoryIcon(category), "+", kind, category, account, time)
             "transfer" -> Txn(date, amount, "$account → ${str("toAccount")}", note.ifEmpty { tr("Transfer", "تحويل") }, "⇄", "", time = time)
-            "repay" -> Txn(date, amount, note.ifEmpty { tr("Paid $debt", "سداد $debt") }, tr("Debt payment · ", "سداد دين · ") + account, categoryIcon(debt.ifEmpty { "debt" }), "−", time = time)
+            "repay" -> Txn(date, amount, note.ifEmpty { tr("Paid $debt", "سداد $debt") }, tr("Debt payment · ", "سداد دين · ") + account, categoryIcon(debt.ifEmpty { "debt" }), "−", time = time).let { if (t["notSpending"] == true) it.copy(sub = tr("Not counted · ", "لا يُحسب · ") + it.sub) else it }
             "borrow" -> Txn(date, amount, note.ifEmpty { tr("Borrowed · ", "اقتراض · ") + debt }, if (account.isNotEmpty()) tr("into ", "إلى ") + account else tr("Debt", "دين"), categoryIcon(debt.ifEmpty { "debt" }), "", time = time)
             else -> Txn(date, kotlin.math.abs(amount), note.ifEmpty { tr("Balance update", "تعديل رصيد") }, debt.ifEmpty { account }, categoryIcon(debt.ifEmpty { account }), if (amount >= 0) "+" else "−", time = time)
         }

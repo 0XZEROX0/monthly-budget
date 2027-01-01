@@ -1525,8 +1525,8 @@ private fun EditScreen(
                     item { AccountChip(tr(" To ", " إلى "), e.toAccount, settings.allAccounts) { onChange(e.copy(toAccount = it)) } }
                 }
             }
-            if (e.kind == "expense" || e.kind == "income") {
-                item { CountsChip(e.kind, !e.notSpending) { onChange(e.copy(notSpending = !e.notSpending)) } }
+            if (e.kind == "expense" || e.kind == "income" || e.kind == "repay") {
+                item { CountsChip(if (e.kind == "repay") "expense" else e.kind, !e.notSpending) { onChange(e.copy(notSpending = !e.notSpending)) } }
             }
             s.fee?.let { fee ->
                 item {
