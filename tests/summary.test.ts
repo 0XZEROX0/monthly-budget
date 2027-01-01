@@ -96,6 +96,18 @@ describe('what counts', () => {
     expect(october.filter(countsAsSpending).map((t) => t.amount)).toEqual([2500, 800.25, 600])
     expect(spentIn(october)).toBe(3900.25)
   })
+  it("a debt payment marked not counted still lowers the debt but stays out of the month's spending", () => {
+    const paid = txn('repay', '2026-10-20', 900, { account: 'Bank', debt: 'TRU', notSpending: true })
+    expect(countsAsSpending(paid)).toBe(false)
+    expect(effects(paid, settings)).toEqual({ accounts: { Bank: -900 }, debts: { TRU: -900 } })
+    const plan: MonthPlan = { planned: { expense: { Instalment: 500 }, income: {} } }
+    const start = balancesBefore('2026-10', settings, history)
+    const with_ = summarize(plan, settings, [...october, paid], start)
+    const without = summarize(plan, settings, october, start)
+    expect(with_.rows.expense.find((r) => r.category === 'Instalment')?.actual).toBe(without.rows.expense.find((r) => r.category === 'Instalment')?.actual)
+    expect(with_.spent).toBe(without.spent)
+    expect(with_.end.debts.TRU).toBe(without.end.debts.TRU - 900)
+  })
   it('income leaves out entries marked not counted', () => {
     expect(october.filter(countsAsIncome).map((t) => t.amount)).toEqual([20000])
   })

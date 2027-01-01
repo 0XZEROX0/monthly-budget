@@ -78,7 +78,7 @@ fun buildReport(month: String, accounts: List<Pair<String, String>>, debtCategor
         MonthBar(
             m,
             list.filter { it["kind"] == "income" && it["notSpending"] != true }.sumOf(::amount),
-            list.filter { (it["kind"] == "expense" && it["notSpending"] != true) || it["kind"] == "repay" }.sumOf(::amount),
+            list.filter { (it["kind"] == "expense" && it["notSpending"] != true) || (it["kind"] == "repay" && it["notSpending"] != true) }.sumOf(::amount),
             saved,
         )
     }
@@ -88,7 +88,7 @@ fun buildReport(month: String, accounts: List<Pair<String, String>>, debtCategor
         for (t in list) {
             val cat = when (t["kind"]) {
                 "expense" -> if (t["notSpending"] == true) null else (t["category"] as? String).takeUnless { it.isNullOrEmpty() } ?: "Other"
-                "repay" -> debtCategory.takeUnless { it.isNullOrEmpty() } ?: "Debt payments"
+                "repay" -> if (t["notSpending"] == true) null else debtCategory.takeUnless { it.isNullOrEmpty() } ?: "Debt payments"
                 else -> null
             } ?: continue
             out[cat] = (out[cat] ?: 0.0) + amount(t)

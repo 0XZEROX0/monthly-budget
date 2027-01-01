@@ -234,7 +234,7 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
     else if (tab === 'transfer') {
       if (account === toAccount) return void showAlert(tr('Pick two different accounts.'))
       t = { ...base, kind: 'transfer', account, toAccount }
-    } else if (debtMode === 'repay') t = { ...base, kind: 'repay', account, debt }
+    } else if (debtMode === 'repay') t = { ...base, kind: 'repay', account, debt, ...(notSpending && { notSpending: true }) }
     else t = { ...base, kind: 'borrow', debt, ...(account ? { account } : {}) }
     // Keep an imported entry's month unless the date moved it to another month.
     if (existing && existing.date.slice(0, 7) !== existing.month && date === existing.date) t.month = existing.month
@@ -478,14 +478,16 @@ export function TransactionForm({ backend, settings: saved, month, existing, exi
           <span className="field-label">{tr('Note')}</span>
           <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr('What was it for? (optional)')} />
         </label>
-        {(tab === 'expense' || tab === 'income') && (
+        {(tab === 'expense' || tab === 'income' || (tab === 'debt' && debtMode === 'repay')) && (
           <label className="edit-row toggle-row" {...g('count')}>
             <span className="grow">
-              {tab === 'expense' ? tr("Don't count as an expense") : tr("Don't count as income")}
+              {tab === 'income' ? tr("Don't count as income") : tab === 'debt' ? tr("Don't count as this month's expense") : tr("Don't count as an expense")}
               <span className="muted small block">
                 {tab === 'expense'
                   ? tr('It still comes out of {account}, but stays out of spending, budgets and charts.', { account: account || tr('the account') })
-                  : tr('It still goes into {account}, but stays out of income, the plan and charts.', { account: account || tr('the account') })}
+                  : tab === 'debt'
+                    ? tr('It still comes out of {account} and lowers {debt}, but stays out of this month\'s spending, budgets and charts.', { account: account || tr('the account'), debt: debt || tr('the debt') })
+                    : tr('It still goes into {account}, but stays out of income, the plan and charts.', { account: account || tr('the account') })}
               </span>
             </span>
             <input type="checkbox" role="switch" checked={notSpending} onChange={(e) => setNotSpending(e.target.checked)} />
