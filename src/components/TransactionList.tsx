@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
 import { categoryIcon } from '../data/icons'
+import { EntryIcon, txnBrand } from './EntryIcon'
 import { dayLabel, formatWhole, showTime, signedMoney } from '../data/month'
 import { countsAsIncome, countsAsSpending } from '../data/summary'
 import type { Settings, Transaction } from '../data/types'
@@ -132,7 +133,7 @@ export const TransactionList = memo(function TransactionList({ txns, settings, o
                   return (
                     <li key={t.id}>
                       <button onClick={() => onEdit(t)}>
-                        <span className={`cat-icon ${t.kind}`}>{d.icon}</span>
+                        <EntryIcon brand={txnBrand(t)} icon={d.icon} className={t.kind} />
                         <span className="list-main">
                           <span>{d.title}</span>
                           <span className="muted small">

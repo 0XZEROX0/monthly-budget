@@ -70,3 +70,6 @@ export function categoryIcon(name: string): string {
   for (const [re, icon] of ICONS) if (re.test(name)) return icon
   return name.trim().charAt(0).toUpperCase() || '•'
 }
+
+/** True when the user picked their own icon for this name, which then wins over a company logo. */
+export const hasCustomIcon = (name: string) => !!custom[name]
