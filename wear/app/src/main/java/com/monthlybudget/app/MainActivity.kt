@@ -9,7 +9,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         start = startOf(intent)
         Store.settings(this) // loads the decimals setting before any amount is drawn
+        Brands.init(this)
         // For the "update ready" notification.
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -878,7 +882,7 @@ private fun TxnLine(t: Txn, clock12: Boolean, onClick: (() -> Unit)? = null, onL
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        IconBadge(t.icon, color)
+        IconBadge(t.icon, color, brand = Brands.forTxn(t))
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -906,7 +910,7 @@ private fun BalanceLine(b: Balance, amount: String, value: Double = b.amount, no
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        IconBadge(categoryIcon(b.name), tint)
+        IconBadge(categoryIcon(b.name), tint, brand = Brands.find(b.name))
         Column(Modifier.weight(1f)) {
             Text(b.name, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             note?.let { Text(it, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -933,7 +937,7 @@ private fun BillLine(bill: Bill, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        IconBadge(if (bill.type == "instalment") "📆" else "💳", ExpenseColor)
+        IconBadge(if (bill.type == "instalment") "📆" else "💳", ExpenseColor, brand = Brands.find(bill.name) ?: Brands.find(bill.debt))
         Column(Modifier.weight(1f)) {
             Text(bill.name, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(tr("by $by · tap to pay", "حتى $by · اضغط للدفع"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant)
@@ -1007,7 +1011,7 @@ private fun ConfirmScreen(title: String, entry: Entry, fee: Entry?, onSave: () -
     ) {
         Text(title, style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant, maxLines = 2, textAlign = TextAlign.Center)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconBadge(entryIcon(entry), color, 32.dp)
+            IconBadge(entryIcon(entry), color, 32.dp, Brands.forEntry(entry))
             Text(kindSign(entry.kind) + exact(entry.amount), style = MaterialTheme.typography.title2, color = color)
         }
         Text(entryLine(entry), style = MaterialTheme.typography.caption2, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1021,7 +1025,13 @@ private fun ConfirmScreen(title: String, entry: Entry, fee: Entry?, onSave: () -
 
 /** A category's emoji on a soft tinted circle, like the phone app's category icons. */
 @Composable
-private fun IconBadge(icon: String, tint: Color, size: Dp = 26.dp) {
+private fun IconBadge(icon: String, tint: Color, size: Dp = 26.dp, brand: String? = null) {
+    // A company's logo (Brands.kt) in place of the emoji, on white so its colors show.
+    val logo = brand?.let { id -> val context = LocalContext.current; remember(id) { Brands.logo(context, id)?.asImageBitmap() } }
+    if (logo != null) {
+        Image(logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape).background(Color.White))
+        return
+    }
     Box(
         Modifier.size(size).clip(CircleShape).background(tint.copy(alpha = 0.22f)),
         contentAlignment = Alignment.Center,
@@ -1345,7 +1355,7 @@ private fun DebtScreen(amount: Double, onSave: (Entry, Entry?) -> Unit) {
                         onSave(entry, if (borrowed) null else fee.entry(entry))
                     },
                     label = { Text(debt, style = MaterialTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { IconBadge(categoryIcon(debt), DebtColor) },
+                    icon = { IconBadge(categoryIcon(debt), DebtColor, brand = Brands.find(debt)) },
                     colors = ChipDefaults.primaryChipColors(backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.fillMaxWidth().height(42.dp),
@@ -1440,7 +1450,7 @@ private fun DoneScreen(sent: Boolean, entry: Entry, warning: String?) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        IconBadge(entryIcon(entry), color, 52.dp)
+        IconBadge(entryIcon(entry), color, 52.dp, Brands.forEntry(entry))
         Text(kindSign(entry.kind) + exact(entry.amount), style = MaterialTheme.typography.title2, color = color)
         Text(entryLine(entry), style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.onSurfaceVariant)
         Text(
@@ -1481,7 +1491,7 @@ private fun EditScreen(
             item { Text(tr("Change entry", "تعديل العملية"), style = MaterialTheme.typography.caption3, color = MaterialTheme.colors.onSurfaceVariant) }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconBadge(entryIcon(e), color, 30.dp)
+                    IconBadge(entryIcon(e), color, 30.dp, Brands.forEntry(e))
                     Text(kindSign(e.kind) + exact(e.amount), style = MaterialTheme.typography.title2, color = color)
                 }
             }

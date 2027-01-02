@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { billStatus, billTxnId, dueDay, ordinal, paymentFor, reminderDays, type BillStatus } from '../data/bills'
 import { categoryIcon } from '../data/icons'
+import { EntryIcon, nameBrand } from './EntryIcon'
 import { formatWhole, parseAmount } from '../data/month'
 import type { Backend, Bill, BillType, Settings, Transaction } from '../data/types'
 import { notificationsAllowed } from '../native/notify'
@@ -59,7 +60,7 @@ export function BillsCard({ backend, settings, month, txns }: { backend: Backend
                   : t('Due on the {day}', { day: ordinal(due) })
           return (
             <li key={b.id} className={`bill bill-${status}`}>
-              <span className="cat-icon">{categoryIcon(b.debt ?? b.name)}</span>
+              <EntryIcon brand={nameBrand(b.name) ?? nameBrand(b.debt)} icon={categoryIcon(b.debt ?? b.name)} />
               <span className="grow list-main">
                 <span>{b.name}</span>
                 <span className={`small ${status === 'late' ? 'status-critical' : status === 'due' ? 'status-warning' : 'muted'}`}>{when}</span>
@@ -109,7 +110,7 @@ export function BillsEditor({ settings, onSave }: { settings: Settings; onSave: 
       <p className="muted small">{t("Instalments and card payments you pay every month. The app reminds you with a notification at 10 am until they're marked paid.")}</p>
       {bills.map((b) => (
         <button className="edit-row row-link" key={b.id} onClick={() => setEditing(b)}>
-          <span className="cat-icon plan-icon">{categoryIcon(b.debt ?? b.name)}</span>
+          <EntryIcon brand={nameBrand(b.name) ?? nameBrand(b.debt)} icon={categoryIcon(b.debt ?? b.name)} className="plan-icon" />
           <span className="grow list-main">
             <strong>{b.name}</strong>
             <span className="muted small">

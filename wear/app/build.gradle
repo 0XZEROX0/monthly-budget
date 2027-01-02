@@ -45,7 +45,19 @@ android {
     buildFeatures {
         compose true
     }
+    sourceSets {
+        main { assets.srcDirs += layout.buildDirectory.dir('brandAssets') }
+    }
 }
+
+// Store logos: the phone's list and pictures (src/data/brands.json, public/logos), copied in so
+// both apps match the same names to the same logos.
+def brandAssets = tasks.register('brandAssets', Sync) {
+    from('../../src/data/brands.json')
+    from('../../public/logos') { into 'logos' }
+    into layout.buildDirectory.dir('brandAssets')
+}
+preBuild.dependsOn brandAssets
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.17.0'

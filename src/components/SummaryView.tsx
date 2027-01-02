@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { balanceWithParts, nestedAccounts, parentOf } from '../data/accounts'
 import { categoryIcon } from '../data/icons'
+import { EntryIcon, nameBrand } from './EntryIcon'
 import { currentMonth, daysInMonth, formatCompact, formatPlain, formatWhole, shiftMonth, shortMonth, today } from '../data/month'
 import { budgetAlerts, countsAsIncome, countsAsSpending, savedIn, spentIn, type CategoryRow, type MonthSummary } from '../data/summary'
 import type { Account, Backend, Settings, Transaction } from '../data/types'
@@ -158,7 +159,7 @@ export const SummaryView = memo(function SummaryView({ backend, month, summary: 
             return (
               <li key={a.name} className={child ? 'account-part' : undefined}>
                 <button className="row-link grow" onClick={() => onOpen({ kind: 'account', value: a.name })}>
-                <span className="cat-icon">{categoryIcon(a.name)}</span>
+                <EntryIcon brand={nameBrand(a.name)} icon={categoryIcon(a.name)} />
                 <span className="grow list-main">
                   <span>{a.name}</span>
                   <span className="muted small">
@@ -252,7 +253,7 @@ export const SummaryView = memo(function SummaryView({ backend, month, summary: 
             const scale = Math.max(d.limit, owed, 1)
             return (
               <button className="cat-row row-link" key={d.name} onClick={() => onOpen({ kind: 'debt', value: d.name })}>
-                <span className="cat-icon">{categoryIcon(d.name)}</span>
+                <EntryIcon brand={nameBrand(d.name)} icon={categoryIcon(d.name)} />
                 <div className="cat-body">
                   <div className="cat-line">
                     <span>{d.name}</span>

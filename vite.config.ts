@@ -31,7 +31,11 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ['favicon.svg'],
       // Pages beside the app, like the privacy policy, open as themselves rather than as the app.
-      workbox: { navigateFallbackDenylist: [/privacy\.html$/] },
+      workbox: {
+        navigateFallbackDenylist: [/privacy\.html$/],
+        // Store logos (brands.ts) load when an entry shows one, then stay for offline use.
+        runtimeCaching: [{ urlPattern: /\/logos\/[\w-]+\.webp$/, handler: 'CacheFirst', options: { cacheName: 'logos', expiration: { maxEntries: 300 } } }],
+      },
       manifest: {
         name: 'Monthly Budget',
         short_name: 'Budget',

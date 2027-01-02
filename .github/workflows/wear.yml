@@ -3,7 +3,7 @@ name: Galaxy Watch APK
 on:
   push:
     branches: [main, 'claude/**']
-    paths: ['wear/**', 'android/app/shared-debug.keystore', '.github/workflows/wear.yml']
+    paths: ['wear/**', 'src/data/brands.json', 'public/logos/**', 'android/app/shared-debug.keystore', '.github/workflows/wear.yml']
   workflow_dispatch:
 
 permissions:
