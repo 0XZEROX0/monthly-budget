@@ -1,5 +1,5 @@
 [
-  {"id": "valu", "name": "valU", "domain": "valu.com.eg", "match": ["valu", "فاليو"]},
+  {"id": "valu", "name": "valU", "domain": "valu.com.eg", "match": ["valu", "فاليو"], "appId": 1199345579},
   {"id": "tru", "name": "TRU", "domain": "tru.eg", "match": ["tru", "true value", "truevalue", "ترو", "shahry"], "appId": 1493895668},
   {"id": "halan", "name": "Halan", "domain": "halan.com", "match": ["halan", "highland", "هالان"]},
   {"id": "sympl", "name": "Sympl", "domain": "sympl.ai", "match": ["sympl", "سيمبل"]},
